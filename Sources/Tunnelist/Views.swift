@@ -300,8 +300,8 @@ struct TunnelRow: View {
                 } label: {
                     Label("Open", systemImage: "globe")
                 }
-                .disabled(tunnel.browserURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .help("Open local URL in browser")
+                .disabled(tunnel.browserURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || tunnelManager.status(for: tunnel) != .connected)
+                .help(tunnelManager.status(for: tunnel) == .connected ? "Open local URL in browser" : "Connect this tunnel before opening the local URL")
 
                 Toggle("", isOn: Binding(
                     get: { tunnelManager.status(for: tunnel).isActive },
@@ -1104,6 +1104,7 @@ struct MenuBarTunnelRow: View {
             } label: {
                 Label("Open", systemImage: "globe")
             }
+            .disabled(tunnelManager.status(for: tunnel) != .connected)
             Toggle("", isOn: Binding(
                 get: { tunnelManager.status(for: tunnel).isActive },
                 set: { _ in tunnelManager.toggle(tunnel, server: store.server(for: tunnel)) }
