@@ -526,6 +526,7 @@ struct TunnelEditor: View {
     @EnvironmentObject private var store: PersistenceStore
     @Environment(\.dismiss) private var dismiss
     @State private var tunnel: Tunnel
+    @State private var browserURLWasEdited = false
 
     init(tunnel: Tunnel?, initialSelection: SidebarSelection) {
         var draft = tunnel ?? Tunnel()
@@ -536,31 +537,93 @@ struct TunnelEditor: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text(tunnel.name.isEmpty ? "Add Tunnel" : "Edit Tunnel")
-                .font(.title2.bold())
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(tunnel.name.isEmpty ? "Add Tunnel" : "Edit Tunnel")
+                    .font(.title2.bold())
+                Text("A tunnel maps one address on your Mac to one address that is reachable from the selected VPS/server.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
-            TextField("Tunnel name", text: $tunnel.name)
-            Picker("Server", selection: $tunnel.serverID) {
-                Text("No server").tag(Optional<UUID>.none)
-                ForEach(store.config.servers) { server in
-                    Text(server.name).tag(Optional(server.id))
+            labeledField(
+                title: "Tunnel name",
+                help: "Human-readable name shown in the list, for example Grafana dev or Elasticsearch prod."
+            ) {
+                TextField("Grafana dev", text: $tunnel.name)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Server")
+                    .font(.headline)
+                Picker("Server", selection: $tunnel.serverID) {
+                    Text("No server").tag(Optional<UUID>.none)
+                    ForEach(store.config.servers) { server in
+                        Text(server.name).tag(Optional(server.id))
+                    }
+                }
+                Text(serverHelpText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            endpointCard(
+                title: "Local endpoint on this Mac",
+                subtitle: "This is what you will open locally. Keep host as 127.0.0.1 unless you intentionally want other devices on your network to use this tunnel."
+            ) {
+                HStack(alignment: .top, spacing: 12) {
+                    labeledField(title: "Local bind host", help: "Address on your Mac. Safe default: 127.0.0.1.") {
+                        TextField("127.0.0.1", text: $tunnel.localBindHost)
+                    }
+                    labeledField(title: "Local port", help: "Port opened on your Mac, for example 3000.") {
+                        TextField("3000", value: $tunnel.localPort, format: .number)
+                            .onChange(of: tunnel.localPort) { _, _ in
+                                updateBrowserURLFromLocalEndpoint()
+                            }
+                    }
                 }
             }
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
-                GridRow {
-                    TextField("Local bind host", text: $tunnel.localBindHost)
-                    TextField("Local port", value: $tunnel.localPort, format: .number)
-                }
-                GridRow {
-                    TextField("Remote host", text: $tunnel.remoteHost)
-                    TextField("Remote port", value: $tunnel.remotePort, format: .number)
+
+            endpointCard(
+                title: "Remote endpoint reachable from the server",
+                subtitle: "This is where SSH connects after logging into the selected server. Use 127.0.0.1 for services running on that VPS, or an internal DNS/IP reachable from it."
+            ) {
+                HStack(alignment: .top, spacing: 12) {
+                    labeledField(title: "Remote host", help: "Address as seen from the VPS: 127.0.0.1, elastic.internal, 10.0.0.5, etc.") {
+                        TextField("127.0.0.1", text: $tunnel.remoteHost)
+                    }
+                    labeledField(title: "Remote port", help: "Service port on the VPS/internal target, for example 3000, 5601, 9200.") {
+                        TextField("3000", value: $tunnel.remotePort, format: .number)
+                    }
                 }
             }
-            TextField("Browser URL", text: $tunnel.browserURL)
-            Toggle("Auto connect", isOn: $tunnel.autoConnect)
-            Toggle("Open browser after successful connect", isOn: $tunnel.openAfterConnect)
-            Toggle("Favorite", isOn: $tunnel.isFavorite)
+
+            endpointCard(
+                title: "Browser URL",
+                subtitle: "This is opened by the globe Open button. Usually it points to localhost plus the local port above."
+            ) {
+                labeledField(title: "URL opened from this Mac", help: "Example: http://localhost:3000 or http://localhost:3000/d/grafana.") {
+                    TextField("http://localhost:\(tunnel.localPort)", text: $tunnel.browserURL)
+                        .onChange(of: tunnel.browserURL) { _, _ in
+                            browserURLWasEdited = true
+                        }
+                }
+            }
+
+            Text(commandPreview)
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+
+            VStack(alignment: .leading, spacing: 10) {
+                Toggle("Auto connect when the app starts", isOn: $tunnel.autoConnect)
+                Toggle("Open browser after successful connect", isOn: $tunnel.openAfterConnect)
+                Toggle("Favorite", isOn: $tunnel.isFavorite)
+            }
 
             HStack {
                 Spacer()
@@ -574,7 +637,80 @@ struct TunnelEditor: View {
             }
         }
         .padding(24)
-        .frame(width: 520)
+        .frame(width: 720)
+        .onAppear {
+            if tunnel.browserURL == "http://localhost:3000" && tunnel.localPort != 3000 {
+                updateBrowserURLFromLocalEndpoint(force: true)
+            }
+        }
+    }
+
+    private var selectedServer: Server? {
+        guard let serverID = tunnel.serverID else { return nil }
+        return store.config.servers.first { $0.id == serverID }
+    }
+
+    private var serverHelpText: String {
+        guard let selectedServer else {
+            return "Choose which VPS/server SSH should connect to before creating the local port forward."
+        }
+        return "SSH target: \(selectedServer.sshUser)@\(selectedServer.sshHost):\(selectedServer.sshPort)"
+    }
+
+    private var commandPreview: String {
+        let server = selectedServer
+        let destination = server.map { "\($0.sshUser)@\($0.sshHost)" } ?? "<ssh-user>@<server-host>"
+        let sshPort = server.map { String($0.sshPort) } ?? "22"
+        return "ssh -N -L \(tunnel.localBindHost):\(tunnel.localPort):\(tunnel.remoteHost):\(tunnel.remotePort) -p \(sshPort) \(destination)"
+    }
+
+    private func updateBrowserURLFromLocalEndpoint(force: Bool = false) {
+        guard force || browserURLWasEdited == false else { return }
+        let host = tunnel.localBindHost == "127.0.0.1" ? "localhost" : tunnel.localBindHost
+        tunnel.browserURL = "http://\(host):\(tunnel.localPort)"
+    }
+
+    @ViewBuilder
+    private func endpointCard<Content: View>(
+        title: String,
+        subtitle: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.headline)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            content()
+        }
+        .padding(12)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
+        )
+    }
+
+    @ViewBuilder
+    private func labeledField<Content: View>(
+        title: String,
+        help: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+            content()
+            Text(help)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
