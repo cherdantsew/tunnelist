@@ -476,6 +476,7 @@ struct ActionMenuButton<Content: View>: View {
         }
         .buttonStyle(.plain)
         .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
         .help(help)
     }
 }
