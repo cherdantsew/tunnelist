@@ -1,9 +1,44 @@
 import AppKit
 import Foundation
 
+private enum SSHRunResult: Sendable {
+    case success
+    case failure(String)
+}
+
+private func runSSH(arguments: [String]) -> SSHRunResult {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+    process.arguments = arguments
+
+    let outputPipe = Pipe()
+    let errorPipe = Pipe()
+    process.standardOutput = outputPipe
+    process.standardError = errorPipe
+
+    do {
+        try process.run()
+        process.waitUntilExit()
+        let output = outputPipe.fileHandleForReading.readDataToEndOfFile()
+        let error = errorPipe.fileHandleForReading.readDataToEndOfFile()
+        let text = [
+            String(data: output, encoding: .utf8),
+            String(data: error, encoding: .utf8)
+        ]
+        .compactMap { $0 }
+        .joined(separator: "\n")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return process.terminationStatus == 0 ? .success : .failure(text.isEmpty ? "ssh exited with status \(process.terminationStatus)" : text)
+    } catch {
+        return .failure("Failed to start ssh: \(error.localizedDescription)")
+    }
+}
+
 @MainActor
 final class TunnelManager: ObservableObject {
     @Published private(set) var runtimes: [UUID: TunnelRuntime] = [:]
+    @Published private(set) var serverTests: [UUID: ConnectionTestStatus] = [:]
 
     private var processes: [UUID: Process] = [:]
     private var pipes: [UUID: [Pipe]] = [:]
@@ -108,6 +143,29 @@ final class TunnelManager: ObservableObject {
         }
     }
 
+    func testConnection(_ server: Server) {
+        guard FileManager.default.isReadableFile(atPath: expandedPath(server.privateKeyPath)) else {
+            serverTests[server.id] = .failure("Private key is not readable: \(server.privateKeyPath)")
+            return
+        }
+
+        serverTests[server.id] = .testing
+        let arguments = testConnectionArguments(server: server)
+        let serverID = server.id
+
+        Task.detached {
+            let result = runSSH(arguments: arguments)
+            await MainActor.run {
+                switch result {
+                case .success:
+                    self.serverTests[serverID] = .success("Connection successful. SSH login works for this server.")
+                case .failure(let message):
+                    self.serverTests[serverID] = .failure(self.friendlyError(from: message, fallback: message))
+                }
+            }
+        }
+    }
+
     func sshArguments(tunnel: Tunnel, server: Server) -> [String] {
         [
             "-N",
@@ -118,6 +176,24 @@ final class TunnelManager: ObservableObject {
             "-i", expandedPath(server.privateKeyPath),
             "-p", String(server.sshPort),
             "\(server.sshUser)@\(server.sshHost)"
+        ]
+    }
+
+    func testStatus(for server: Server) -> ConnectionTestStatus {
+        serverTests[server.id] ?? .idle
+    }
+
+    private func testConnectionArguments(server: Server) -> [String] {
+        [
+            "-T",
+            "-o", "BatchMode=yes",
+            "-o", "ConnectTimeout=8",
+            "-o", "ServerAliveInterval=5",
+            "-o", "ServerAliveCountMax=1",
+            "-i", expandedPath(server.privateKeyPath),
+            "-p", String(server.sshPort),
+            "\(server.sshUser)@\(server.sshHost)",
+            "true"
         ]
     }
 

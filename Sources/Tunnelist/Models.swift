@@ -1,6 +1,6 @@
 import Foundation
 
-struct TunnelConfig: Codable, Equatable {
+struct TunnelConfig: Codable, Equatable, Sendable {
     var servers: [Server]
     var tunnels: [Tunnel]
     var folders: [TunnelFolder]
@@ -14,7 +14,7 @@ struct TunnelConfig: Codable, Equatable {
     )
 }
 
-struct Server: Codable, Identifiable, Hashable {
+struct Server: Codable, Identifiable, Hashable, Sendable {
     var id: UUID
     var name: String
     var sshHost: String
@@ -39,7 +39,7 @@ struct Server: Codable, Identifiable, Hashable {
     }
 }
 
-struct Tunnel: Codable, Identifiable, Hashable {
+struct Tunnel: Codable, Identifiable, Hashable, Sendable {
     var id: UUID
     var name: String
     var serverID: UUID?
@@ -79,7 +79,7 @@ struct Tunnel: Codable, Identifiable, Hashable {
     }
 }
 
-struct TunnelFolder: Codable, Identifiable, Hashable {
+struct TunnelFolder: Codable, Identifiable, Hashable, Sendable {
     var id: UUID
     var name: String
     var tunnelIDs: [UUID]
@@ -91,7 +91,7 @@ struct TunnelFolder: Codable, Identifiable, Hashable {
     }
 }
 
-struct AppSettings: Codable, Equatable {
+struct AppSettings: Codable, Equatable, Sendable {
     var showMenuBarIcon: Bool = true
     var showDockIcon: Bool = true
     var keepRunningAfterWindowClose: Bool = true
@@ -99,7 +99,7 @@ struct AppSettings: Codable, Equatable {
     var autoConnectOnAppStart: Bool = false
 }
 
-enum TunnelStatus: String, Codable {
+enum TunnelStatus: String, Codable, Sendable {
     case disconnected = "Disconnected"
     case connecting = "Connecting"
     case connected = "Connected"
@@ -110,7 +110,7 @@ enum TunnelStatus: String, Codable {
     }
 }
 
-struct TunnelRuntime: Equatable {
+struct TunnelRuntime: Equatable, Sendable {
     var status: TunnelStatus = .disconnected
     var log: String = ""
     var startedAt: Date?
@@ -138,6 +138,24 @@ enum EditorSheet: Identifiable {
         case .tunnel(let tunnel): "tunnel-\(tunnel?.id.uuidString ?? "new")"
         case .folder(let folder): "folder-\(folder?.id.uuidString ?? "new")"
         case .log(let tunnel): "log-\(tunnel.id.uuidString)"
+        }
+    }
+}
+
+enum ConnectionTestStatus: Equatable, Sendable {
+    case idle
+    case testing
+    case success(String)
+    case failure(String)
+
+    var message: String? {
+        switch self {
+        case .idle:
+            nil
+        case .testing:
+            "Testing SSH connection..."
+        case .success(let message), .failure(let message):
+            message
         }
     }
 }

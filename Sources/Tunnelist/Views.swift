@@ -83,13 +83,6 @@ struct Sidebar: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-
-                if store.config.tunnels.isEmpty && store.config.servers.isEmpty {
-                    Button("Load Sample Data") {
-                        store.addSampleData()
-                    }
-                    .font(.caption)
-                }
             }
             .padding()
         }
@@ -152,7 +145,7 @@ struct TunnelListView: View {
         case .all: "\(tunnels.count) tunnels across \(store.config.servers.count) servers."
         case .favorites: "\(tunnels.count) favorite tunnels."
         case .ungrouped: "\(tunnels.count) tunnels without manual folders."
-        case .server: "Automatic grouping by SSH server."
+        case .server: tunnels.isEmpty ? "No tunnels configured for this server yet." : "\(tunnels.count) tunnels grouped by this SSH server."
         case .folder: "Manual collection. Folder membership does not change SSH routing."
         case .settings: ""
         }
@@ -160,7 +153,7 @@ struct TunnelListView: View {
 
     private var connectLabel: String {
         switch selection {
-        case .server: "Connect on server"
+        case .server: "Connect server tunnels"
         case .folder: "Connect in folder"
         default: "Connect all tunnels"
         }
@@ -175,12 +168,14 @@ struct TunnelListView: View {
     }
 
     private func connectVisible() {
+        guard tunnels.isEmpty == false else { return }
         for tunnel in tunnels {
             tunnelManager.connect(tunnel, server: store.server(for: tunnel))
         }
     }
 
     private func disconnectVisible() {
+        guard tunnels.isEmpty == false else { return }
         for tunnel in tunnels {
             tunnelManager.disconnect(tunnel)
         }
@@ -191,8 +186,10 @@ struct TunnelListView: View {
         switch selection {
         case .server(let id):
             if let server = store.config.servers.first(where: { $0.id == id }) {
+                Button("Test SSH Connection") { tunnelManager.testConnection(server) }
                 Button("Edit Server") { sheet = .server(server) }
                 Button("New Tunnel") { sheet = .tunnel(Tunnel(serverID: server.id)) }
+                ConnectionTestInlineView(status: tunnelManager.testStatus(for: server))
             }
         case .folder(let id):
             if let folder = store.config.folders.first(where: { $0.id == id }) {
@@ -373,6 +370,38 @@ struct StatusBadge: View {
     }
 }
 
+struct ConnectionTestInlineView: View {
+    let status: ConnectionTestStatus
+
+    var body: some View {
+        if let message = status.message {
+            Label(message, systemImage: iconName)
+                .font(.caption)
+                .foregroundStyle(color)
+                .lineLimit(2)
+                .frame(maxWidth: 260, alignment: .leading)
+        }
+    }
+
+    private var iconName: String {
+        switch status {
+        case .idle: "circle"
+        case .testing: "hourglass"
+        case .success: "checkmark.circle"
+        case .failure: "xmark.octagon"
+        }
+    }
+
+    private var color: Color {
+        switch status {
+        case .idle: .secondary
+        case .testing: .orange
+        case .success: .green
+        case .failure: .red
+        }
+    }
+}
+
 struct EmptyStateView: View {
     @EnvironmentObject private var store: PersistenceStore
     let selection: SidebarSelection
@@ -390,12 +419,7 @@ struct EmptyStateView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
-            HStack {
-                Button("Add Server") { sheet = .server(nil) }
-                Button("Add Tunnel") { sheet = .tunnel(nil) }
-                    .buttonStyle(.borderedProminent)
-                Button("Load Sample Data") { store.addSampleData() }
-            }
+            emptyActions
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -429,6 +453,38 @@ struct EmptyStateView: View {
         case .folder: "Edit the folder and select existing tunnels to show them here."
         default: "Add a server, choose an SSH key, then create tunnels for Grafana, Elasticsearch, databases, or internal services."
         }
+    }
+
+    @ViewBuilder
+    private var emptyActions: some View {
+        switch selection {
+        case .server:
+            Button("Add Tunnel") { sheet = .tunnel(nil) }
+                .buttonStyle(.borderedProminent)
+        case .folder:
+            HStack {
+                Button("Edit Folder") {
+                    if let folder = selectedFolder {
+                        sheet = .folder(folder)
+                    }
+                }
+                Button("Add Tunnel") { sheet = .tunnel(nil) }
+                    .buttonStyle(.borderedProminent)
+            }
+        default:
+            HStack {
+                if store.config.servers.isEmpty {
+                    Button("Add Server") { sheet = .server(nil) }
+                }
+                Button("Add Tunnel") { sheet = .tunnel(nil) }
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+    }
+
+    private var selectedFolder: TunnelFolder? {
+        guard case .folder(let id) = selection else { return nil }
+        return store.config.folders.first { $0.id == id }
     }
 }
 
@@ -470,6 +526,7 @@ struct SettingsView: View {
 
 struct ServerEditor: View {
     @EnvironmentObject private var store: PersistenceStore
+    @EnvironmentObject private var tunnelManager: TunnelManager
     @Environment(\.dismiss) private var dismiss
     @State private var server: Server
 
@@ -495,7 +552,23 @@ struct ServerEditor: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
+            HStack(alignment: .top, spacing: 12) {
+                Button("Test SSH Connection") {
+                    tunnelManager.testConnection(server)
+                }
+                .disabled(server.sshHost.isEmpty || server.sshUser.isEmpty || server.privateKeyPath.isEmpty)
+
+                ConnectionTestInlineView(status: tunnelManager.testStatus(for: server))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
             HStack {
+                if store.config.servers.contains(where: { $0.id == server.id }) {
+                    Button("Delete Server", role: .destructive) {
+                        store.deleteServer(server)
+                        dismiss()
+                    }
+                }
                 Spacer()
                 Button("Cancel") { dismiss() }
                 Button("Save Server") {
