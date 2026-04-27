@@ -269,14 +269,21 @@ struct HeaderView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
+            .layoutPriority(1)
+
             Spacer()
+
             if showsBulkActions {
                 Button(connectLabel, action: connectAction)
                     .buttonStyle(.borderedProminent)
                 Button(disconnectLabel, action: disconnectAction)
                     .buttonStyle(.bordered)
             }
-            secondaryActions()
+
+            HStack {
+                secondaryActions()
+            }
+            .frame(minWidth: 190, alignment: .trailing)
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 18)
@@ -321,6 +328,8 @@ struct TunnelRow: View {
                 .toggleStyle(.switch)
                 .labelsHidden()
                 .disabled(isDisabledByServerKey)
+
+                Spacer(minLength: 12)
 
                 ActionMenuButton(help: "Tunnel actions") {
                     Button("Edit Tunnel") { sheet = .tunnel(tunnel) }
@@ -469,9 +478,9 @@ struct ActionMenuButton<Content: View>: View {
         Menu {
             content()
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 13, weight: .semibold))
-                .frame(width: 26, height: 26)
+            Image(systemName: "pencil.circle")
+                .font(.system(size: 20, weight: .medium))
+                .frame(width: 30, height: 30)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -512,7 +521,9 @@ struct ServerHeaderActions: View {
                     Button("Delete Server", role: .destructive, action: deleteAction)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 }
 
