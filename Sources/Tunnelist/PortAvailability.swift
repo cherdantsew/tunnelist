@@ -108,14 +108,52 @@ enum PortAvailability {
             }
 
             if let command, let pid {
-                if let name {
-                    return "\(command) pid \(pid), \(name)"
+                let details = processDetails(pid: pid)
+                var parts = [String]()
+                if let displayName = details.displayName {
+                    parts.append(displayName)
+                } else {
+                    parts.append(command)
                 }
-                return "\(command) pid \(pid)"
+                parts.append("pid \(pid)")
+                if let executable = details.executable, executable != details.displayName {
+                    parts.append(executable)
+                }
+                if command == "ssh" {
+                    parts.append("likely an existing SSH tunnel")
+                }
+                if let name {
+                    parts.append(name)
+                }
+                return parts.joined(separator: ", ")
             }
             return nil
         } catch {
             return nil
+        }
+    }
+
+    private static func processDetails(pid: String) -> (displayName: String?, executable: String?) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/ps")
+        process.arguments = ["-p", pid, "-o", "comm="]
+
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = Pipe()
+
+        do {
+            try process.run()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else { return (nil, nil) }
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            let executable = String(data: data, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let executable, executable.isEmpty == false else { return (nil, nil) }
+            let displayName = URL(fileURLWithPath: executable).lastPathComponent
+            return (displayName, executable)
+        } catch {
+            return (nil, nil)
         }
     }
 }
