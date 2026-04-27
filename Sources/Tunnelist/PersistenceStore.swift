@@ -118,19 +118,6 @@ final class PersistenceStore: ObservableObject {
         }
     }
 
-    func addSampleData() {
-        let dev = Server(name: "dev", sshHost: "203.0.113.12", sshUser: "deploy", privateKeyPath: "~/.ssh/dev_ed25519")
-        let prod = Server(name: "prod", sshHost: "198.51.100.5", sshUser: "deploy", privateKeyPath: "~/.ssh/prod_ed25519")
-        let grafana = Tunnel(name: "Grafana dev", serverID: dev.id, localPort: 3000, remotePort: 3000, browserURL: "http://localhost:3000", autoConnect: true)
-        let elastic = Tunnel(name: "Elasticsearch dev", serverID: dev.id, localPort: 9200, remoteHost: "elastic.internal", remotePort: 9200, browserURL: "http://localhost:9200", autoConnect: true)
-        let kibana = Tunnel(name: "Kibana prod", serverID: prod.id, localPort: 5602, remotePort: 5601, browserURL: "http://localhost:5602")
-        let folder = TunnelFolder(name: "Observability", tunnelIDs: [grafana.id, elastic.id, kibana.id])
-        config.servers = [dev, prod]
-        config.tunnels = [grafana, elastic, kibana]
-        config.folders = [folder]
-        save()
-    }
-
     private func saveConfig(_ config: TunnelConfig) throws {
         let data = try encoder.encode(config)
         try data.write(to: fileURL, options: [.atomic])
