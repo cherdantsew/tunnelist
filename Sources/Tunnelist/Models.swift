@@ -115,6 +115,7 @@ struct TunnelRuntime: Equatable, Sendable {
     var log: String = ""
     var startedAt: Date?
     var lastError: String?
+    var portConflict: PortConflict?
 }
 
 enum SidebarSelection: Hashable {

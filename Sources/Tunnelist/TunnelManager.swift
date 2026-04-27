@@ -42,6 +42,7 @@ final class TunnelManager: ObservableObject {
 
     private var processes: [UUID: Process] = [:]
     private var pipes: [UUID: [Pipe]] = [:]
+    private var localEndpoints: [UUID: (host: String, port: Int)] = [:]
 
     func runtime(for tunnel: Tunnel) -> TunnelRuntime {
         runtimes[tunnel.id] ?? TunnelRuntime()
@@ -62,7 +63,7 @@ final class TunnelManager: ObservableObject {
             return
         }
         if let portError = PortAvailability.check(host: tunnel.localBindHost, port: tunnel.localPort) {
-            setFailed(tunnel.id, portError)
+            setFailed(tunnel.id, portError, portConflict: PortAvailability.conflict(host: tunnel.localBindHost, port: tunnel.localPort))
             return
         }
 
@@ -103,6 +104,7 @@ final class TunnelManager: ObservableObject {
         do {
             try process.run()
             processes[tunnel.id] = process
+            localEndpoints[tunnel.id] = (tunnel.localBindHost, tunnel.localPort)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                 guard let self, self.processes[tunnel.id]?.isRunning == true else { return }
                 var runtime = self.runtime(for: tunnel)
@@ -151,6 +153,35 @@ final class TunnelManager: ObservableObject {
             disconnect(tunnel)
         } else {
             connect(tunnel, server: server)
+        }
+    }
+
+    func killPortOwner(for tunnel: Tunnel) {
+        let conflict = runtime(for: tunnel).portConflict ?? PortAvailability.conflict(host: tunnel.localBindHost, port: tunnel.localPort)
+        guard let conflict, let pid = conflict.pid else {
+            setFailed(tunnel.id, "No process ID was found for local port \(tunnel.localPort).")
+            return
+        }
+
+        let kill = Process()
+        kill.executableURL = URL(fileURLWithPath: "/bin/kill")
+        kill.arguments = ["-TERM", String(pid)]
+
+        do {
+            try kill.run()
+            kill.waitUntilExit()
+            if kill.terminationStatus == 0 {
+                var runtime = runtime(for: tunnel)
+                runtime.status = .disconnected
+                runtime.portConflict = nil
+                runtime.lastError = "Sent SIGTERM to \(conflict.ownerDescription). Try connecting the tunnel again."
+                runtime.log += runtime.lastError.map { $0 + "\n" } ?? ""
+                runtimes[tunnel.id] = runtime
+            } else {
+                setFailed(tunnel.id, "Could not kill \(conflict.ownerDescription). macOS returned status \(kill.terminationStatus).", portConflict: conflict)
+            }
+        } catch {
+            setFailed(tunnel.id, "Could not kill \(conflict.ownerDescription): \(error.localizedDescription)", portConflict: conflict)
         }
     }
 
@@ -218,11 +249,12 @@ final class TunnelManager: ObservableObject {
         runtimes[tunnelID] = runtime
     }
 
-    private func setFailed(_ tunnelID: UUID, _ message: String) {
+    private func setFailed(_ tunnelID: UUID, _ message: String, portConflict: PortConflict? = nil) {
         cleanup(tunnelID)
         var runtime = runtimes[tunnelID] ?? TunnelRuntime()
         runtime.status = .failed
         runtime.lastError = message
+        runtime.portConflict = portConflict
         runtime.log += message + "\n"
         runtimes[tunnelID] = runtime
     }
@@ -230,10 +262,12 @@ final class TunnelManager: ObservableObject {
     private func setDisconnected(_ tunnelID: UUID) {
         var runtime = runtimes[tunnelID] ?? TunnelRuntime()
         runtime.status = .disconnected
+        runtime.portConflict = nil
         runtimes[tunnelID] = runtime
     }
 
     private func handleTermination(tunnelID: UUID, status: Int32) {
+        let endpoint = localEndpoints[tunnelID]
         cleanup(tunnelID)
         var runtime = runtimes[tunnelID] ?? TunnelRuntime()
         if runtime.status == .disconnected {
@@ -244,15 +278,20 @@ final class TunnelManager: ObservableObject {
             runtime.status = .disconnected
         } else {
             runtime.status = .failed
-            runtime.lastError = friendlyError(from: runtime.log, fallback: "ssh exited with status \(status)")
+            let conflict = endpoint.flatMap { PortAvailability.conflict(host: $0.host, port: $0.port) }
+            runtime.portConflict = conflict
+            runtime.lastError = friendlyError(from: runtime.log, fallback: "ssh exited with status \(status)", portConflict: conflict)
             runtime.log += "ssh exited with status \(status)\n"
         }
         runtimes[tunnelID] = runtime
     }
 
-    private func friendlyError(from log: String, fallback: String) -> String {
+    private func friendlyError(from log: String, fallback: String, portConflict: PortConflict? = nil) -> String {
         let lowercased = log.lowercased()
         if lowercased.contains("address already in use") || lowercased.contains("cannot listen to port") {
+            if let portConflict {
+                return portConflict.message
+            }
             return "Local port is already in use. Change the local port or stop the conflicting process."
         }
         if lowercased.contains("permission denied") {
@@ -275,6 +314,7 @@ final class TunnelManager: ObservableObject {
 
     private func cleanup(_ tunnelID: UUID) {
         processes.removeValue(forKey: tunnelID)
+        localEndpoints.removeValue(forKey: tunnelID)
         pipes[tunnelID]?.forEach {
             $0.fileHandleForReading.readabilityHandler = nil
         }

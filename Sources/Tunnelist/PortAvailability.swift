@@ -1,6 +1,42 @@
 import Darwin
 import Foundation
 
+struct PortConflict: Equatable, Sendable {
+    let host: String
+    let port: Int
+    let pid: Int32?
+    let processName: String?
+    let executablePath: String?
+    let listenerName: String?
+    let isLikelyTunnel: Bool
+
+    var ownerDescription: String {
+        var parts = [String]()
+        if let processName, processName.isEmpty == false {
+            parts.append(processName)
+        } else {
+            parts.append("unknown process")
+        }
+        if let pid {
+            parts.append("PID \(pid)")
+        }
+        if let executablePath, executablePath != processName {
+            parts.append(executablePath)
+        }
+        if isLikelyTunnel {
+            parts.append("likely an existing SSH tunnel")
+        }
+        if let listenerName {
+            parts.append(listenerName)
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    var message: String {
+        "Local port \(port) on \(host) is already in use on this Mac. Current listener: \(ownerDescription). Pick another local port before saving or connecting this tunnel."
+    }
+}
+
 enum PortAvailability {
     static func check(host: String, port: Int) -> String? {
         guard (1...65535).contains(port) else {
@@ -13,7 +49,7 @@ enum PortAvailability {
         }
 
         if listenerExists(at: address) {
-            return occupiedMessage(host: normalizedHost, port: port)
+            return conflict(host: normalizedHost, port: port)?.message ?? occupiedMessage(host: normalizedHost, port: port)
         }
 
         let bindSocket = socket(AF_INET, SOCK_STREAM, 0)
@@ -35,10 +71,19 @@ enum PortAvailability {
         }
 
         if errno == EADDRINUSE {
-            return occupiedMessage(host: normalizedHost, port: port)
+            return conflict(host: normalizedHost, port: port)?.message ?? occupiedMessage(host: normalizedHost, port: port)
         }
 
         return "Local port \(port) cannot be used: \(String(cString: strerror(errno)))."
+    }
+
+    static func conflict(host: String, port: Int) -> PortConflict? {
+        guard (1...65535).contains(port) else { return nil }
+        let displayHost = normalizedDisplayHost(host)
+        guard let owner = portOwner(host: displayHost, port: port) ?? portOwner(host: nil, port: port) else {
+            return nil
+        }
+        return owner
     }
 
     private static func socketAddress(host: String, port: Int) -> sockaddr_in? {
@@ -76,16 +121,24 @@ enum PortAvailability {
     }
 
     private static func occupiedMessage(host: String, port: Int) -> String {
-        let displayHost = host.isEmpty ? "127.0.0.1" : host
-        let owner = portOwnerDescription(host: displayHost, port: port)
-        let ownerText = owner.map { " Current listener: \($0)." } ?? ""
+        let displayHost = normalizedDisplayHost(host)
+        let owner = conflict(host: displayHost, port: port)?.ownerDescription
+        let ownerText = owner.map { " Current listener: \($0)." } ?? " Current listener could not be identified by lsof."
         return "Local port \(port) on \(displayHost) is already in use on this Mac.\(ownerText) Pick another local port before saving or connecting this tunnel."
     }
 
-    private static func portOwnerDescription(host: String, port: Int) -> String? {
+    private static func normalizedDisplayHost(_ host: String) -> String {
+        host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "127.0.0.1" : host.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func portOwner(host: String?, port: Int) -> PortConflict? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
-        process.arguments = ["-nP", "-iTCP@\(host):\(port)", "-sTCP:LISTEN", "-F", "pcn"]
+        if let host {
+            process.arguments = ["-nP", "-iTCP@\(host):\(port)", "-sTCP:LISTEN", "-F", "pcn"]
+        } else {
+            process.arguments = ["-nP", "-iTCP:\(port)", "-sTCP:LISTEN", "-F", "pcn"]
+        }
 
         let pipe = Pipe()
         process.standardOutput = pipe
@@ -108,24 +161,17 @@ enum PortAvailability {
             }
 
             if let command, let pid {
+                let pidValue = Int32(pid)
                 let details = processDetails(pid: pid)
-                var parts = [String]()
-                if let displayName = details.displayName {
-                    parts.append(displayName)
-                } else {
-                    parts.append(command)
-                }
-                parts.append("pid \(pid)")
-                if let executable = details.executable, executable != details.displayName {
-                    parts.append(executable)
-                }
-                if command == "ssh" {
-                    parts.append("likely an existing SSH tunnel")
-                }
-                if let name {
-                    parts.append(name)
-                }
-                return parts.joined(separator: ", ")
+                return PortConflict(
+                    host: host ?? "0.0.0.0",
+                    port: port,
+                    pid: pidValue,
+                    processName: details.displayName ?? command,
+                    executablePath: details.executable,
+                    listenerName: name,
+                    isLikelyTunnel: command == "ssh" || details.displayName == "ssh"
+                )
             }
             return nil
         } catch {

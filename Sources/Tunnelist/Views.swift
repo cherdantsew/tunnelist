@@ -353,9 +353,23 @@ struct TunnelRow: View {
 
             let runtime = tunnelManager.runtime(for: tunnel)
             if let lastError = runtime.lastError, runtime.status == .failed {
-                Text(lastError)
-                    .font(.caption)
-                    .foregroundStyle(.red)
+                HStack(alignment: .top, spacing: 10) {
+                    Text(lastError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Spacer(minLength: 8)
+
+                    if runtime.portConflict?.pid != nil {
+                        Button("Kill process", role: .destructive) {
+                            confirmKillPortOwner(runtime.portConflict)
+                        }
+                        .controlSize(.small)
+                        .help("Send SIGTERM to the process that currently owns this local port.")
+                    }
+                }
             }
         }
         .padding(16)
@@ -371,6 +385,20 @@ struct TunnelRow: View {
     private func openURL() {
         guard let url = URL(string: tunnel.browserURL) else { return }
         NSWorkspace.shared.open(url)
+    }
+
+    private func confirmKillPortOwner(_ conflict: PortConflict?) {
+        guard let conflict else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Kill process using port \(conflict.port)?"
+        alert.informativeText = "This will send SIGTERM to \(conflict.ownerDescription). Only continue if you recognize this process and do not need it."
+        alert.addButton(withTitle: "Kill Process")
+        alert.addButton(withTitle: "Cancel")
+
+        if alert.runModal() == .alertFirstButtonReturn {
+            tunnelManager.killPortOwner(for: tunnel)
+        }
     }
 
     private var serverKeyIssue: String? {
@@ -522,6 +550,8 @@ struct ServerHeaderActions: View {
             HStack(spacing: 8) {
                 Button("New Tunnel", action: newTunnelAction)
                     .buttonStyle(.borderedProminent)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
 
                 ActionMenuButton(help: "Server actions") {
                     Button("Test SSH Connection", action: testAction)
