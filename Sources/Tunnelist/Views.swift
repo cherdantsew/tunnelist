@@ -668,6 +668,7 @@ struct TunnelEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var tunnel: Tunnel
     @State private var browserURLWasEdited = false
+    @State private var validationError: String?
 
     init(tunnel: Tunnel?, initialSelection: SidebarSelection) {
         var draft = tunnel ?? Tunnel()
@@ -716,14 +717,26 @@ struct TunnelEditor: View {
                 HStack(alignment: .top, spacing: 12) {
                     labeledField(title: "Local bind host", help: "Address on your Mac. Safe default: 127.0.0.1.") {
                         TextField("127.0.0.1", text: $tunnel.localBindHost)
+                            .onChange(of: tunnel.localBindHost) { _, _ in
+                                validationError = nil
+                                updateBrowserURLFromLocalEndpoint()
+                            }
                     }
                     labeledField(title: "Local port", help: "Port opened on your Mac, for example 3000.") {
                         TextField("3000", value: $tunnel.localPort, format: .number)
                             .onChange(of: tunnel.localPort) { _, _ in
+                                validationError = nil
                                 updateBrowserURLFromLocalEndpoint()
                             }
                     }
                 }
+            }
+
+            if let validationError {
+                Label(validationError, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             endpointCard(
@@ -770,8 +783,7 @@ struct TunnelEditor: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                 Button("Save Tunnel") {
-                    store.upsertTunnel(tunnel)
-                    dismiss()
+                    saveTunnel()
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(tunnel.name.isEmpty || tunnel.serverID == nil)
@@ -809,6 +821,26 @@ struct TunnelEditor: View {
         guard force || browserURLWasEdited == false else { return }
         let host = tunnel.localBindHost == "127.0.0.1" ? "localhost" : tunnel.localBindHost
         tunnel.browserURL = "http://\(host):\(tunnel.localPort)"
+    }
+
+    private func saveTunnel() {
+        if let error = localEndpointValidationError() {
+            validationError = error
+            return
+        }
+        store.upsertTunnel(tunnel)
+        dismiss()
+    }
+
+    private func localEndpointValidationError() -> String? {
+        if let duplicate = store.config.tunnels.first(where: {
+            $0.id != tunnel.id &&
+            $0.localBindHost == tunnel.localBindHost &&
+            $0.localPort == tunnel.localPort
+        }) {
+            return "Another tunnel already uses \(tunnel.localBindHost):\(tunnel.localPort): \(duplicate.name). Pick another local port."
+        }
+        return PortAvailability.check(host: tunnel.localBindHost, port: tunnel.localPort)
     }
 
     @ViewBuilder

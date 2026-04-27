@@ -61,6 +61,10 @@ final class TunnelManager: ObservableObject {
             setFailed(tunnel.id, "Private key is not readable: \(server.privateKeyPath)")
             return
         }
+        if let portError = PortAvailability.check(host: tunnel.localBindHost, port: tunnel.localPort) {
+            setFailed(tunnel.id, portError)
+            return
+        }
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
