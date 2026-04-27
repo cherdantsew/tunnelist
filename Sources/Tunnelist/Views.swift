@@ -15,7 +15,7 @@ struct ContentView: View {
             if selection == .settings {
                 SettingsView()
             } else {
-                TunnelListView(selection: selection, sheet: $sheet)
+                TunnelListView(selection: $selection, sheet: $sheet)
             }
         }
         .sheet(item: $sheet) { sheet in
@@ -92,7 +92,7 @@ struct Sidebar: View {
 struct TunnelListView: View {
     @EnvironmentObject private var store: PersistenceStore
     @EnvironmentObject private var tunnelManager: TunnelManager
-    let selection: SidebarSelection
+    @Binding var selection: SidebarSelection
     @Binding var sheet: EditorSheet?
 
     private var tunnels: [Tunnel] {
@@ -106,6 +106,7 @@ struct TunnelListView: View {
                 subtitle: subtitle,
                 connectLabel: connectLabel,
                 disconnectLabel: disconnectLabel,
+                showsBulkActions: showsBulkActions,
                 connectAction: connectVisible,
                 disconnectAction: disconnectVisible,
                 secondaryActions: {
@@ -153,7 +154,6 @@ struct TunnelListView: View {
 
     private var connectLabel: String {
         switch selection {
-        case .server: "Connect server tunnels"
         case .folder: "Connect in folder"
         default: "Connect all tunnels"
         }
@@ -161,10 +161,16 @@ struct TunnelListView: View {
 
     private var disconnectLabel: String {
         switch selection {
-        case .server: "Disconnect server"
         case .folder: "Disconnect folder"
         default: "Disconnect all"
         }
+    }
+
+    private var showsBulkActions: Bool {
+        if case .server = selection {
+            return false
+        }
+        return true
     }
 
     private func connectVisible() {
@@ -188,6 +194,9 @@ struct TunnelListView: View {
             if let server = store.config.servers.first(where: { $0.id == id }) {
                 Button("Test SSH Connection") { tunnelManager.testConnection(server) }
                 Button("Edit Server") { sheet = .server(server) }
+                Button("Delete Server", role: .destructive) {
+                    deleteServer(server)
+                }
                 Button("New Tunnel") { sheet = .tunnel(Tunnel(serverID: server.id)) }
                 ConnectionTestInlineView(status: tunnelManager.testStatus(for: server))
             }
@@ -200,6 +209,14 @@ struct TunnelListView: View {
             Button("New Tunnel") { sheet = .tunnel(nil) }
         }
     }
+
+    private func deleteServer(_ server: Server) {
+        for tunnel in store.config.tunnels where tunnel.serverID == server.id {
+            tunnelManager.disconnect(tunnel)
+        }
+        store.deleteServer(server)
+        selection = .all
+    }
 }
 
 struct HeaderView: View {
@@ -207,6 +224,7 @@ struct HeaderView: View {
     let subtitle: String
     let connectLabel: String
     let disconnectLabel: String
+    let showsBulkActions: Bool
     let connectAction: () -> Void
     let disconnectAction: () -> Void
     @ViewBuilder let secondaryActions: () -> AnyView
@@ -216,6 +234,7 @@ struct HeaderView: View {
         subtitle: String,
         connectLabel: String,
         disconnectLabel: String,
+        showsBulkActions: Bool = true,
         connectAction: @escaping () -> Void,
         disconnectAction: @escaping () -> Void,
         @ViewBuilder secondaryActions: @escaping () -> SecondaryActions
@@ -224,6 +243,7 @@ struct HeaderView: View {
         self.subtitle = subtitle
         self.connectLabel = connectLabel
         self.disconnectLabel = disconnectLabel
+        self.showsBulkActions = showsBulkActions
         self.connectAction = connectAction
         self.disconnectAction = disconnectAction
         self.secondaryActions = { AnyView(secondaryActions()) }
@@ -239,10 +259,12 @@ struct HeaderView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Button(connectLabel, action: connectAction)
-                .buttonStyle(.borderedProminent)
-            Button(disconnectLabel, action: disconnectAction)
-                .buttonStyle(.bordered)
+            if showsBulkActions {
+                Button(connectLabel, action: connectAction)
+                    .buttonStyle(.borderedProminent)
+                Button(disconnectLabel, action: disconnectAction)
+                    .buttonStyle(.bordered)
+            }
             secondaryActions()
         }
         .padding(.horizontal, 24)
