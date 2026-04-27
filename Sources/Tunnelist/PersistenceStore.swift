@@ -30,6 +30,22 @@ final class PersistenceStore: ObservableObject {
         fileURL.path(percentEncoded: false)
     }
 
+    func privateKeyIssue(for server: Server) -> String? {
+        let path = server.privateKeyPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        if path.isEmpty {
+            return "Private key is missing. Open Edit Server and choose a private key."
+        }
+        let expanded = NSString(string: path).expandingTildeInPath
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: expanded, isDirectory: &isDirectory), isDirectory.boolValue == false else {
+            return "Private key file was not found. Open Edit Server and choose a private key."
+        }
+        guard FileManager.default.isReadableFile(atPath: expanded) else {
+            return "Private key file is not readable. Check file permissions or choose another key."
+        }
+        return nil
+    }
+
     func save() {
         try? FileManager.default.createDirectory(
             at: fileURL.deletingLastPathComponent(),
@@ -91,6 +107,21 @@ final class PersistenceStore: ObservableObject {
     func updateSettings(_ settings: AppSettings) {
         config.settings = settings
         save()
+    }
+
+    func exportConfig(to destinationURL: URL) throws {
+        let data = try encoder.encode(config)
+        try data.write(to: destinationURL, options: [.atomic])
+    }
+
+    func importConfig(from sourceURL: URL) throws -> [String] {
+        let data = try Data(contentsOf: sourceURL)
+        let imported = try decoder.decode(TunnelConfig.self, from: data)
+        config = imported
+        save()
+        return config.servers.compactMap { server in
+            privateKeyIssue(for: server).map { "\(server.name): \($0)" }
+        }
     }
 
     func server(for tunnel: Tunnel) -> Server? {

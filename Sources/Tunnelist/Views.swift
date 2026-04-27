@@ -48,7 +48,16 @@ struct Sidebar: View {
 
             Section("Servers") {
                 ForEach(store.config.servers) { server in
-                    Label(server.name, systemImage: "server.rack").tag(SidebarSelection.server(server.id))
+                    HStack(spacing: 8) {
+                        Label(server.name, systemImage: "server.rack")
+                        Spacer()
+                        if let issue = store.privateKeyIssue(for: server) {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .foregroundStyle(.orange)
+                                .help(issue)
+                        }
+                    }
+                    .tag(SidebarSelection.server(server.id))
                 }
                 Button {
                     sheet = .server(nil)
@@ -192,13 +201,15 @@ struct TunnelListView: View {
         switch selection {
         case .server(let id):
             if let server = store.config.servers.first(where: { $0.id == id }) {
-                Button("Test SSH Connection") { tunnelManager.testConnection(server) }
-                Button("Edit Server") { sheet = .server(server) }
-                Button("Delete Server", role: .destructive) {
-                    deleteServer(server)
-                }
-                Button("New Tunnel") { sheet = .tunnel(Tunnel(serverID: server.id)) }
-                ConnectionTestInlineView(status: tunnelManager.testStatus(for: server))
+                ServerHeaderActions(
+                    server: server,
+                    keyIssue: store.privateKeyIssue(for: server),
+                    testStatus: tunnelManager.testStatus(for: server),
+                    testAction: { tunnelManager.testConnection(server) },
+                    editAction: { sheet = .server(server) },
+                    deleteAction: { deleteServer(server) },
+                    newTunnelAction: { sheet = .tunnel(Tunnel(serverID: server.id)) }
+                )
             }
         case .folder(let id):
             if let folder = store.config.folders.first(where: { $0.id == id }) {
@@ -300,8 +311,8 @@ struct TunnelRow: View {
                 } label: {
                     Label("Open", systemImage: "globe")
                 }
-                .disabled(tunnel.browserURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || tunnelManager.status(for: tunnel) != .connected)
-                .help(tunnelManager.status(for: tunnel) == .connected ? "Open local URL in browser" : "Connect this tunnel before opening the local URL")
+                .disabled(isDisabledByServerKey || tunnel.browserURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || tunnelManager.status(for: tunnel) != .connected)
+                .help(openHelpText)
 
                 Toggle("", isOn: Binding(
                     get: { tunnelManager.status(for: tunnel).isActive },
@@ -309,6 +320,7 @@ struct TunnelRow: View {
                 ))
                 .toggleStyle(.switch)
                 .labelsHidden()
+                .disabled(isDisabledByServerKey)
 
                 Menu {
                     Button("Edit Tunnel") { sheet = .tunnel(tunnel) }
@@ -327,6 +339,11 @@ struct TunnelRow: View {
                     Image(systemName: "ellipsis.circle")
                 }
                 .menuStyle(.borderlessButton)
+                .disabled(isDisabledByServerKey)
+            }
+
+            if let serverKeyIssue {
+                KeyMissingInlineView(message: serverKeyIssue)
             }
 
             let runtime = tunnelManager.runtime(for: tunnel)
@@ -353,11 +370,31 @@ struct TunnelRow: View {
             RoundedRectangle(cornerRadius: 8)
                 .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
         )
+        .opacity(isDisabledByServerKey ? 0.45 : 1)
+        .help(isDisabledByServerKey ? "Choose a private key for this server before connecting tunnels." : "")
     }
 
     private func openURL() {
         guard let url = URL(string: tunnel.browserURL) else { return }
         NSWorkspace.shared.open(url)
+    }
+
+    private var serverKeyIssue: String? {
+        guard let server = store.server(for: tunnel) else {
+            return "Server is missing. Edit this tunnel and choose a server."
+        }
+        return store.privateKeyIssue(for: server)
+    }
+
+    private var isDisabledByServerKey: Bool {
+        serverKeyIssue != nil
+    }
+
+    private var openHelpText: String {
+        if isDisabledByServerKey {
+            return "Choose a private key for this server before opening this tunnel."
+        }
+        return tunnelManager.status(for: tunnel) == .connected ? "Open local URL in browser" : "Connect this tunnel before opening the local URL"
     }
 }
 
@@ -420,6 +457,57 @@ struct ConnectionTestInlineView: View {
         case .testing: .orange
         case .success: .green
         case .failure: .red
+        }
+    }
+}
+
+struct KeyMissingInlineView: View {
+    let message: String
+
+    var body: some View {
+        Label(message, systemImage: "exclamationmark.circle.fill")
+            .font(.caption)
+            .foregroundStyle(.orange)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct ServerHeaderActions: View {
+    let server: Server
+    let keyIssue: String?
+    let testStatus: ConnectionTestStatus
+    let testAction: () -> Void
+    let editAction: () -> Void
+    let deleteAction: () -> Void
+    let newTunnelAction: () -> Void
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            if let keyIssue {
+                KeyMissingInlineView(message: keyIssue)
+                    .frame(maxWidth: 360, alignment: .trailing)
+            } else {
+                ConnectionTestInlineView(status: testStatus)
+                    .frame(maxWidth: 360, alignment: .trailing)
+            }
+
+            HStack(spacing: 8) {
+                Button("New Tunnel", action: newTunnelAction)
+                    .buttonStyle(.borderedProminent)
+
+                Menu {
+                    Button("Test SSH Connection", action: testAction)
+                        .disabled(keyIssue != nil)
+                    Button("Edit Server", action: editAction)
+                    Divider()
+                    Button("Delete Server", role: .destructive, action: deleteAction)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.borderlessButton)
+                .help("Server actions")
+            }
         }
     }
 }
@@ -513,6 +601,8 @@ struct EmptyStateView: View {
 struct SettingsView: View {
     @EnvironmentObject private var store: PersistenceStore
     @State private var settings = AppSettings()
+    @State private var configMessage: String?
+    @State private var configMessageIsWarning = false
 
     var body: some View {
         Form {
@@ -535,6 +625,24 @@ struct SettingsView: View {
                     .font(.caption.monospaced())
                     .textSelection(.enabled)
             }
+            Section("Config") {
+                HStack {
+                    Button("Export Config") { exportConfig() }
+                    Button("Import Config") { importConfig() }
+                }
+                Text("Export saves servers, tunnels, folders and settings. Private key files and passphrases are not included.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text("Import replaces the current config. Servers with missing private keys are marked until you choose keys on this Mac.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let configMessage {
+                    Label(configMessage, systemImage: configMessageIsWarning ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(configMessageIsWarning ? .orange : .green)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
         .formStyle(.grouped)
         .padding(24)
@@ -544,6 +652,49 @@ struct SettingsView: View {
             LoginItemService.setEnabled(newValue.launchAtLogin)
         }
     }
+
+    private func exportConfig() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "tunnelist-config.tunnelist.json"
+        panel.allowedContentTypes = [.json]
+        panel.canCreateDirectories = true
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try store.exportConfig(to: url)
+                configMessage = "Config exported to \(url.lastPathComponent). Private key files were not included."
+                configMessageIsWarning = false
+            } catch {
+                configMessage = "Export failed: \(error.localizedDescription)"
+                configMessageIsWarning = true
+            }
+        }
+    }
+
+    private func importConfig() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.json]
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                let keyIssues = try store.importConfig(from: url)
+                settings = store.config.settings
+                if keyIssues.isEmpty {
+                    configMessage = "Config imported. All private key paths are readable on this Mac."
+                    configMessageIsWarning = false
+                } else {
+                    configMessage = "Config imported. \(keyIssues.count) server(s) need private keys."
+                    configMessageIsWarning = true
+                }
+            } catch {
+                configMessage = "Import failed: \(error.localizedDescription)"
+                configMessageIsWarning = true
+            }
+        }
+    }
 }
 
 struct ServerEditor: View {
@@ -551,6 +702,7 @@ struct ServerEditor: View {
     @EnvironmentObject private var tunnelManager: TunnelManager
     @Environment(\.dismiss) private var dismiss
     @State private var server: Server
+    @State private var validationMessage: String?
 
     init(server: Server?) {
         _server = State(initialValue: server ?? Server(name: "dev"))
@@ -593,10 +745,28 @@ struct ServerEditor: View {
                 title: "Private key",
                 help: "Path to the private key file used for this SSH user. The key contents are not copied into tunnelist."
             ) {
-                HStack {
-                    TextField("~/.ssh/id_ed25519", text: $server.privateKeyPath)
-                    Button("Choose Key") { chooseKey() }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        TextField("~/.ssh/id_ed25519", text: $server.privateKeyPath)
+                            .onChange(of: server.privateKeyPath) { _, _ in
+                                validationMessage = nil
+                            }
+                        Button("Choose Key") { chooseKey() }
+                    }
+                    if let keyIssue {
+                        Label(keyIssue, systemImage: "exclamationmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+            }
+
+            if let validationMessage {
+                Label(validationMessage, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Text("Passphrase is requested by ssh-agent or stored in Keychain if enabled by macOS.")
@@ -607,7 +777,7 @@ struct ServerEditor: View {
                 Button("Test SSH Connection") {
                     tunnelManager.testConnection(server)
                 }
-                .disabled(server.sshHost.isEmpty || server.sshUser.isEmpty || server.privateKeyPath.isEmpty)
+                .disabled(server.sshHost.isEmpty || server.sshUser.isEmpty || keyIssue != nil)
 
                 ConnectionTestInlineView(status: tunnelManager.testStatus(for: server))
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -623,15 +793,27 @@ struct ServerEditor: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                 Button("Save Server") {
-                    store.upsertServer(server)
-                    dismiss()
+                    saveServer()
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(server.name.isEmpty || server.sshHost.isEmpty || server.sshUser.isEmpty)
+                .disabled(server.name.isEmpty || server.sshHost.isEmpty || server.sshUser.isEmpty || keyIssue != nil)
             }
         }
         .padding(24)
         .frame(width: 640)
+    }
+
+    private var keyIssue: String? {
+        store.privateKeyIssue(for: server)
+    }
+
+    private func saveServer() {
+        if let keyIssue {
+            validationMessage = keyIssue
+            return
+        }
+        store.upsertServer(server)
+        dismiss()
     }
 
     private func chooseKey() {
