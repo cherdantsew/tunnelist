@@ -26,7 +26,7 @@ struct Server: Codable, Identifiable, Hashable, Sendable {
         id: UUID = UUID(),
         name: String = "",
         sshHost: String = "",
-        sshUser: String = NSUserName(),
+        sshUser: String = "",
         sshPort: Int = 22,
         privateKeyPath: String = ""
     ) {

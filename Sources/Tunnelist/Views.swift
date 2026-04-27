@@ -557,17 +557,46 @@ struct ServerEditor: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 16) {
             Text(server.name.isEmpty ? "Add Server" : "Edit Server")
                 .font(.title2.bold())
 
-            TextField("Name", text: $server.name)
-            TextField("SSH host / IP", text: $server.sshHost)
-            TextField("SSH user", text: $server.sshUser)
-            TextField("SSH port", value: $server.sshPort, format: .number)
-            HStack {
-                TextField("Private key path", text: $server.privateKeyPath)
-                Button("Choose Key") { chooseKey() }
+            serverField(
+                title: "Server name",
+                help: "Your label for this VPS, for example DEV, PROD, or Client A."
+            ) {
+                TextField("DEV", text: $server.name)
+            }
+
+            serverField(
+                title: "SSH host / IP",
+                help: "Public IP or DNS name of the VPS you connect to over SSH."
+            ) {
+                TextField("80.93.60.127", text: $server.sshHost)
+            }
+
+            serverField(
+                title: "SSH user",
+                help: "Linux user on the VPS, for example root, ubuntu, deploy. This is not your Mac profile name unless your server uses the same username."
+            ) {
+                TextField("root", text: $server.sshUser)
+            }
+
+            serverField(
+                title: "SSH port",
+                help: "SSH port on the VPS. Usually 22 unless you changed sshd_config."
+            ) {
+                TextField("22", value: $server.sshPort, format: .number)
+            }
+
+            serverField(
+                title: "Private key",
+                help: "Path to the private key file used for this SSH user. The key contents are not copied into tunnelist."
+            ) {
+                HStack {
+                    TextField("~/.ssh/id_ed25519", text: $server.privateKeyPath)
+                    Button("Choose Key") { chooseKey() }
+                }
             }
 
             Text("Passphrase is requested by ssh-agent or stored in Keychain if enabled by macOS.")
@@ -602,7 +631,7 @@ struct ServerEditor: View {
             }
         }
         .padding(24)
-        .frame(width: 460)
+        .frame(width: 640)
     }
 
     private func chooseKey() {
@@ -613,6 +642,23 @@ struct ServerEditor: View {
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
             server.privateKeyPath = url.path(percentEncoded: false)
+        }
+    }
+
+    @ViewBuilder
+    private func serverField<Content: View>(
+        title: String,
+        help: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+            content()
+            Text(help)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
