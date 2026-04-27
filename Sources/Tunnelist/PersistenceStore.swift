@@ -48,9 +48,11 @@ final class PersistenceStore: ObservableObject {
     }
 
     func deleteServer(_ server: Server) {
+        let tunnelIDs = Set(config.tunnels.filter { $0.serverID == server.id }.map(\.id))
         config.servers.removeAll { $0.id == server.id }
-        for index in config.tunnels.indices where config.tunnels[index].serverID == server.id {
-            config.tunnels[index].serverID = nil
+        config.tunnels.removeAll { tunnelIDs.contains($0.id) }
+        for index in config.folders.indices {
+            config.folders[index].tunnelIDs.removeAll { tunnelIDs.contains($0) }
         }
         save()
     }
