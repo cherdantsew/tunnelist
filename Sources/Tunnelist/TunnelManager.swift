@@ -51,7 +51,7 @@ final class TunnelManager: ObservableObject {
         runtime(for: tunnel).status
     }
 
-    func connect(_ tunnel: Tunnel, server: Server?) {
+    func connect(_ tunnel: Tunnel, server: Server?, openBrowserOnSuccess: Bool = true) {
         guard status(for: tunnel).isActive == false else { return }
         guard let server else {
             setFailed(tunnel.id, "No server selected for this tunnel.")
@@ -109,7 +109,7 @@ final class TunnelManager: ObservableObject {
                 if runtime.status == .connecting {
                     runtime.status = .connected
                     self.runtimes[tunnel.id] = runtime
-                    if tunnel.openAfterConnect, let url = URL(string: tunnel.browserURL) {
+                    if openBrowserOnSuccess, tunnel.openAfterConnect, let url = URL(string: tunnel.browserURL) {
                         NSWorkspace.shared.open(url)
                     }
                 }

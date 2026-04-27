@@ -37,7 +37,7 @@ struct TunnelistApp: App {
     private func autoConnectIfNeeded() {
         guard store.config.settings.autoConnectOnAppStart else { return }
         for tunnel in store.config.tunnels where tunnel.autoConnect {
-            tunnelManager.connect(tunnel, server: store.server(for: tunnel))
+            tunnelManager.connect(tunnel, server: store.server(for: tunnel), openBrowserOnSuccess: false)
         }
     }
 }

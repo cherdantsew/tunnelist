@@ -961,7 +961,7 @@ struct TunnelEditor: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 Toggle("Auto connect when the app starts", isOn: $tunnel.autoConnect)
-                Toggle("Open browser after successful connect", isOn: $tunnel.openAfterConnect)
+                Toggle("Open browser after manual connect", isOn: $tunnel.openAfterConnect)
                 Toggle("Favorite", isOn: $tunnel.isFavorite)
             }
 
