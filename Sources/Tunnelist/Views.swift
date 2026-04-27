@@ -322,9 +322,11 @@ struct TunnelRow: View {
                 .labelsHidden()
                 .disabled(isDisabledByServerKey)
 
-                Menu {
+                ActionMenuButton(help: "Tunnel actions") {
                     Button("Edit Tunnel") { sheet = .tunnel(tunnel) }
-                    Button("View Log") { sheet = .log(tunnel) }
+                    if tunnelManager.runtime(for: tunnel).log.isEmpty == false {
+                        Button("View Log") { sheet = .log(tunnel) }
+                    }
                     Button(tunnel.isFavorite ? "Remove Favorite" : "Add Favorite") {
                         var edited = tunnel
                         edited.isFavorite.toggle()
@@ -335,10 +337,7 @@ struct TunnelRow: View {
                         tunnelManager.disconnect(tunnel)
                         store.deleteTunnel(tunnel)
                     }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
                 }
-                .menuStyle(.borderlessButton)
                 .disabled(isDisabledByServerKey)
             }
 
@@ -351,17 +350,6 @@ struct TunnelRow: View {
                 Text(lastError)
                     .font(.caption)
                     .foregroundStyle(.red)
-            }
-            if runtime.log.isEmpty == false {
-                DisclosureGroup("Log") {
-                    ScrollView {
-                        Text(runtime.log)
-                            .font(.caption.monospaced())
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled)
-                    }
-                    .frame(maxHeight: 120)
-                }
             }
         }
         .padding(16)
@@ -473,6 +461,25 @@ struct KeyMissingInlineView: View {
     }
 }
 
+struct ActionMenuButton<Content: View>: View {
+    let help: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        Menu {
+            content()
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13, weight: .semibold))
+                .frame(width: 26, height: 26)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .menuStyle(.borderlessButton)
+        .help(help)
+    }
+}
+
 struct ServerHeaderActions: View {
     let server: Server
     let keyIssue: String?
@@ -496,17 +503,13 @@ struct ServerHeaderActions: View {
                 Button("New Tunnel", action: newTunnelAction)
                     .buttonStyle(.borderedProminent)
 
-                Menu {
+                ActionMenuButton(help: "Server actions") {
                     Button("Test SSH Connection", action: testAction)
                         .disabled(keyIssue != nil)
                     Button("Edit Server", action: editAction)
                     Divider()
                     Button("Delete Server", role: .destructive, action: deleteAction)
-                } label: {
-                    Image(systemName: "ellipsis.circle")
                 }
-                .menuStyle(.borderlessButton)
-                .help("Server actions")
             }
         }
     }
