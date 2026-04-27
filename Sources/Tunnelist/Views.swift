@@ -862,16 +862,19 @@ struct ServerEditor: View {
 
 struct TunnelEditor: View {
     @EnvironmentObject private var store: PersistenceStore
+    @EnvironmentObject private var tunnelManager: TunnelManager
     @Environment(\.dismiss) private var dismiss
     @State private var tunnel: Tunnel
     @State private var browserURLWasEdited = false
     @State private var validationError: String?
+    private let originalTunnel: Tunnel?
 
     init(tunnel: Tunnel?, initialSelection: SidebarSelection) {
         var draft = tunnel ?? Tunnel()
         if case .server(let serverID) = initialSelection, draft.serverID == nil {
             draft.serverID = serverID
         }
+        self.originalTunnel = tunnel
         _tunnel = State(initialValue: draft)
     }
 
@@ -1025,7 +1028,11 @@ struct TunnelEditor: View {
             validationError = error
             return
         }
+        let shouldRestart = originalTunnel.map { tunnelManager.status(for: $0).isActive } ?? false
         store.upsertTunnel(tunnel)
+        if shouldRestart {
+            tunnelManager.restart(tunnel, server: store.server(for: tunnel))
+        }
         dismiss()
     }
 
@@ -1037,7 +1044,16 @@ struct TunnelEditor: View {
         }) {
             return "Another tunnel already uses \(tunnel.localBindHost):\(tunnel.localPort): \(duplicate.name). Pick another local port."
         }
+        if originalTunnelIsActiveWithSameLocalEndpoint {
+            return nil
+        }
         return PortAvailability.check(host: tunnel.localBindHost, port: tunnel.localPort)
+    }
+
+    private var originalTunnelIsActiveWithSameLocalEndpoint: Bool {
+        guard let originalTunnel else { return false }
+        guard tunnelManager.status(for: originalTunnel).isActive else { return false }
+        return originalTunnel.localBindHost == tunnel.localBindHost && originalTunnel.localPort == tunnel.localPort
     }
 
     @ViewBuilder

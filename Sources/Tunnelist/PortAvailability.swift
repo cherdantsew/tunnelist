@@ -77,6 +77,45 @@ enum PortAvailability {
 
     private static func occupiedMessage(host: String, port: Int) -> String {
         let displayHost = host.isEmpty ? "127.0.0.1" : host
-        return "Local port \(port) on \(displayHost) is already in use on this Mac. Pick another local port before saving or connecting this tunnel."
+        let owner = portOwnerDescription(host: displayHost, port: port)
+        let ownerText = owner.map { " Current listener: \($0)." } ?? ""
+        return "Local port \(port) on \(displayHost) is already in use on this Mac.\(ownerText) Pick another local port before saving or connecting this tunnel."
+    }
+
+    private static func portOwnerDescription(host: String, port: Int) -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
+        process.arguments = ["-nP", "-iTCP@\(host):\(port)", "-sTCP:LISTEN", "-F", "pcn"]
+
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = Pipe()
+
+        do {
+            try process.run()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else { return nil }
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            guard let output = String(data: data, encoding: .utf8), output.isEmpty == false else { return nil }
+
+            var pid: String?
+            var command: String?
+            var name: String?
+            for line in output.split(separator: "\n") {
+                if line.hasPrefix("p") { pid = String(line.dropFirst()) }
+                if line.hasPrefix("c") { command = String(line.dropFirst()) }
+                if line.hasPrefix("n") { name = String(line.dropFirst()) }
+            }
+
+            if let command, let pid {
+                if let name {
+                    return "\(command) pid \(pid), \(name)"
+                }
+                return "\(command) pid \(pid)"
+            }
+            return nil
+        } catch {
+            return nil
+        }
     }
 }

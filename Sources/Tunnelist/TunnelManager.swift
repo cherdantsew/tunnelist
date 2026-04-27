@@ -139,6 +139,13 @@ final class TunnelManager: ObservableObject {
         }
     }
 
+    func restart(_ tunnel: Tunnel, server: Server?) {
+        disconnect(tunnel.id)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            self?.connect(tunnel, server: server, openBrowserOnSuccess: false)
+        }
+    }
+
     func toggle(_ tunnel: Tunnel, server: Server?) {
         if status(for: tunnel).isActive {
             disconnect(tunnel)
