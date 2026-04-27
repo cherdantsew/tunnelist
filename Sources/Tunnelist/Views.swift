@@ -1,0 +1,812 @@
+import AppKit
+import SwiftUI
+
+struct ContentView: View {
+    @EnvironmentObject private var store: PersistenceStore
+    @EnvironmentObject private var tunnelManager: TunnelManager
+    @State private var selection: SidebarSelection = .all
+    @State private var sheet: EditorSheet?
+
+    var body: some View {
+        NavigationSplitView {
+            Sidebar(selection: $selection, sheet: $sheet)
+                .navigationSplitViewColumnWidth(min: 220, ideal: 248)
+        } detail: {
+            if selection == .settings {
+                SettingsView()
+            } else {
+                TunnelListView(selection: selection, sheet: $sheet)
+            }
+        }
+        .sheet(item: $sheet) { sheet in
+            switch sheet {
+            case .server(let server):
+                ServerEditor(server: server)
+            case .tunnel(let tunnel):
+                TunnelEditor(tunnel: tunnel, initialSelection: selection)
+            case .folder(let folder):
+                FolderEditor(folder: folder)
+            case .log(let tunnel):
+                TunnelLogView(tunnel: tunnel)
+            }
+        }
+    }
+}
+
+struct Sidebar: View {
+    @EnvironmentObject private var store: PersistenceStore
+    @Binding var selection: SidebarSelection
+    @Binding var sheet: EditorSheet?
+
+    var body: some View {
+        List(selection: $selection) {
+            Section {
+                Label("All Tunnels", systemImage: "switch.2").tag(SidebarSelection.all)
+                Label("Favorites", systemImage: "star").tag(SidebarSelection.favorites)
+                Label("Ungrouped", systemImage: "tray").tag(SidebarSelection.ungrouped)
+            }
+
+            Section("Servers") {
+                ForEach(store.config.servers) { server in
+                    Label(server.name, systemImage: "server.rack").tag(SidebarSelection.server(server.id))
+                }
+                Button {
+                    sheet = .server(nil)
+                } label: {
+                    Label("Add Server", systemImage: "plus")
+                }
+                .buttonStyle(.plain)
+            }
+
+            Section("Folders") {
+                ForEach(store.config.folders) { folder in
+                    Label(folder.name, systemImage: "folder").tag(SidebarSelection.folder(folder.id))
+                }
+                Button {
+                    sheet = .folder(nil)
+                } label: {
+                    Label("Add Folder", systemImage: "plus")
+                }
+                .buttonStyle(.plain)
+            }
+
+            Section {
+                Label("Settings", systemImage: "gearshape").tag(SidebarSelection.settings)
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 8) {
+                Button {
+                    sheet = .tunnel(nil)
+                } label: {
+                    Label("New Tunnel", systemImage: "plus")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+
+                if store.config.tunnels.isEmpty && store.config.servers.isEmpty {
+                    Button("Load Sample Data") {
+                        store.addSampleData()
+                    }
+                    .font(.caption)
+                }
+            }
+            .padding()
+        }
+    }
+}
+
+struct TunnelListView: View {
+    @EnvironmentObject private var store: PersistenceStore
+    @EnvironmentObject private var tunnelManager: TunnelManager
+    let selection: SidebarSelection
+    @Binding var sheet: EditorSheet?
+
+    private var tunnels: [Tunnel] {
+        store.tunnels(for: selection)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HeaderView(
+                title: title,
+                subtitle: subtitle,
+                connectLabel: connectLabel,
+                disconnectLabel: disconnectLabel,
+                connectAction: connectVisible,
+                disconnectAction: disconnectVisible,
+                secondaryActions: {
+                    headerActions
+                }
+            )
+
+            if tunnels.isEmpty {
+                EmptyStateView(selection: selection, sheet: $sheet)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 10) {
+                        ForEach(tunnels) { tunnel in
+                            TunnelRow(tunnel: tunnel, sheet: $sheet)
+                        }
+                    }
+                    .padding(24)
+                }
+            }
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private var title: String {
+        switch selection {
+        case .all: "All Tunnels"
+        case .favorites: "Favorites"
+        case .ungrouped: "Ungrouped"
+        case .server(let id): "Server: \(store.config.servers.first { $0.id == id }?.name ?? "Unknown")"
+        case .folder(let id): "Folder: \(store.config.folders.first { $0.id == id }?.name ?? "Unknown")"
+        case .settings: "Settings"
+        }
+    }
+
+    private var subtitle: String {
+        switch selection {
+        case .all: "\(tunnels.count) tunnels across \(store.config.servers.count) servers."
+        case .favorites: "\(tunnels.count) favorite tunnels."
+        case .ungrouped: "\(tunnels.count) tunnels without manual folders."
+        case .server: "Automatic grouping by SSH server."
+        case .folder: "Manual collection. Folder membership does not change SSH routing."
+        case .settings: ""
+        }
+    }
+
+    private var connectLabel: String {
+        switch selection {
+        case .server: "Connect on server"
+        case .folder: "Connect in folder"
+        default: "Connect all tunnels"
+        }
+    }
+
+    private var disconnectLabel: String {
+        switch selection {
+        case .server: "Disconnect server"
+        case .folder: "Disconnect folder"
+        default: "Disconnect all"
+        }
+    }
+
+    private func connectVisible() {
+        for tunnel in tunnels {
+            tunnelManager.connect(tunnel, server: store.server(for: tunnel))
+        }
+    }
+
+    private func disconnectVisible() {
+        for tunnel in tunnels {
+            tunnelManager.disconnect(tunnel)
+        }
+    }
+
+    @ViewBuilder
+    private var headerActions: some View {
+        switch selection {
+        case .server(let id):
+            if let server = store.config.servers.first(where: { $0.id == id }) {
+                Button("Edit Server") { sheet = .server(server) }
+                Button("New Tunnel") { sheet = .tunnel(Tunnel(serverID: server.id)) }
+            }
+        case .folder(let id):
+            if let folder = store.config.folders.first(where: { $0.id == id }) {
+                Button("Edit Folder") { sheet = .folder(folder) }
+                Button("New Tunnel") { sheet = .tunnel(nil) }
+            }
+        default:
+            Button("New Tunnel") { sheet = .tunnel(nil) }
+        }
+    }
+}
+
+struct HeaderView: View {
+    let title: String
+    let subtitle: String
+    let connectLabel: String
+    let disconnectLabel: String
+    let connectAction: () -> Void
+    let disconnectAction: () -> Void
+    @ViewBuilder let secondaryActions: () -> AnyView
+
+    init<SecondaryActions: View>(
+        title: String,
+        subtitle: String,
+        connectLabel: String,
+        disconnectLabel: String,
+        connectAction: @escaping () -> Void,
+        disconnectAction: @escaping () -> Void,
+        @ViewBuilder secondaryActions: @escaping () -> SecondaryActions
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.connectLabel = connectLabel
+        self.disconnectLabel = disconnectLabel
+        self.connectAction = connectAction
+        self.disconnectAction = disconnectAction
+        self.secondaryActions = { AnyView(secondaryActions()) }
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.title2.bold())
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button(connectLabel, action: connectAction)
+                .buttonStyle(.borderedProminent)
+            Button(disconnectLabel, action: disconnectAction)
+                .buttonStyle(.bordered)
+            secondaryActions()
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 18)
+        Divider()
+    }
+}
+
+struct TunnelRow: View {
+    @EnvironmentObject private var store: PersistenceStore
+    @EnvironmentObject private var tunnelManager: TunnelManager
+    let tunnel: Tunnel
+    @Binding var sheet: EditorSheet?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(tunnel.name.isEmpty ? "Untitled tunnel" : tunnel.name)
+                        .font(.headline)
+                    Text("\(tunnel.localBindHost):\(tunnel.localPort) -> \(tunnel.remoteHost):\(tunnel.remotePort)")
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Badge(text: store.server(for: tunnel)?.name ?? "No server", color: .blue)
+                StatusBadge(status: tunnelManager.status(for: tunnel))
+
+                Button {
+                    openURL()
+                } label: {
+                    Label("Open", systemImage: "globe")
+                }
+                .disabled(tunnel.browserURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .help("Open local URL in browser")
+
+                Toggle("", isOn: Binding(
+                    get: { tunnelManager.status(for: tunnel).isActive },
+                    set: { _ in tunnelManager.toggle(tunnel, server: store.server(for: tunnel)) }
+                ))
+                .toggleStyle(.switch)
+                .labelsHidden()
+
+                Menu {
+                    Button("Edit Tunnel") { sheet = .tunnel(tunnel) }
+                    Button("View Log") { sheet = .log(tunnel) }
+                    Button(tunnel.isFavorite ? "Remove Favorite" : "Add Favorite") {
+                        var edited = tunnel
+                        edited.isFavorite.toggle()
+                        store.upsertTunnel(edited)
+                    }
+                    Divider()
+                    Button("Delete", role: .destructive) {
+                        tunnelManager.disconnect(tunnel)
+                        store.deleteTunnel(tunnel)
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.borderlessButton)
+            }
+
+            let runtime = tunnelManager.runtime(for: tunnel)
+            if let lastError = runtime.lastError, runtime.status == .failed {
+                Text(lastError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+            if runtime.log.isEmpty == false {
+                DisclosureGroup("Log") {
+                    ScrollView {
+                        Text(runtime.log)
+                            .font(.caption.monospaced())
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                    }
+                    .frame(maxHeight: 120)
+                }
+            }
+        }
+        .padding(16)
+        .background(.background, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
+        )
+    }
+
+    private func openURL() {
+        guard let url = URL(string: tunnel.browserURL) else { return }
+        NSWorkspace.shared.open(url)
+    }
+}
+
+struct Badge: View {
+    let text: String
+    let color: Color
+
+    var body: some View {
+        Text(text)
+            .font(.caption.weight(.medium))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .foregroundStyle(color)
+            .background(color.opacity(0.12), in: Capsule())
+    }
+}
+
+struct StatusBadge: View {
+    let status: TunnelStatus
+
+    var body: some View {
+        Badge(text: status.rawValue, color: color)
+    }
+
+    private var color: Color {
+        switch status {
+        case .connected: .green
+        case .connecting: .orange
+        case .disconnected: .secondary
+        case .failed: .red
+        }
+    }
+}
+
+struct EmptyStateView: View {
+    @EnvironmentObject private var store: PersistenceStore
+    let selection: SidebarSelection
+    @Binding var sheet: EditorSheet?
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Spacer()
+            Image(systemName: iconName)
+                .font(.system(size: 44))
+                .foregroundStyle(.secondary)
+            Text(title)
+                .font(.title2.bold())
+            Text(message)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
+            HStack {
+                Button("Add Server") { sheet = .server(nil) }
+                Button("Add Tunnel") { sheet = .tunnel(nil) }
+                    .buttonStyle(.borderedProminent)
+                Button("Load Sample Data") { store.addSampleData() }
+            }
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var iconName: String {
+        switch selection {
+        case .favorites: "star"
+        case .ungrouped: "tray"
+        case .server: "server.rack"
+        case .folder: "folder"
+        default: "point.3.connected.trianglepath.dotted"
+        }
+    }
+
+    private var title: String {
+        switch selection {
+        case .favorites: "No favorites yet"
+        case .ungrouped: "No ungrouped tunnels"
+        case .server: "No tunnels on this server"
+        case .folder: "No tunnels in this folder"
+        default: "Create your first tunnel"
+        }
+    }
+
+    private var message: String {
+        switch selection {
+        case .favorites: "Mark important tunnels as favorites from the row menu."
+        case .ungrouped: "Tunnels assigned to folders disappear from this view."
+        case .server: "Create a tunnel from this server to automatically group it here."
+        case .folder: "Edit the folder and select existing tunnels to show them here."
+        default: "Add a server, choose an SSH key, then create tunnels for Grafana, Elasticsearch, databases, or internal services."
+        }
+    }
+}
+
+struct SettingsView: View {
+    @EnvironmentObject private var store: PersistenceStore
+    @State private var settings = AppSettings()
+
+    var body: some View {
+        Form {
+            Section("Application behavior") {
+                Toggle("Show menu bar icon", isOn: $settings.showMenuBarIcon)
+                Toggle("Show Dock icon", isOn: $settings.showDockIcon)
+                Toggle("Keep tunnels running after window closes", isOn: $settings.keepRunningAfterWindowClose)
+            }
+            Section("Automation") {
+                Toggle("Launch tunnelist when logging into macOS", isOn: $settings.launchAtLogin)
+                Toggle("Auto-connect enabled tunnels on app start", isOn: $settings.autoConnectOnAppStart)
+                Text("Launch at login is stored now; full login item registration is added when the app is packaged as a .app bundle.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section("Security defaults") {
+                Text("New tunnels bind to 127.0.0.1 by default. Private key contents are not copied into tunnelist config.")
+                    .foregroundStyle(.secondary)
+                Text("Config path: \(store.configPath)")
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+            }
+        }
+        .formStyle(.grouped)
+        .padding(24)
+        .onAppear { settings = store.config.settings }
+        .onChange(of: settings) { _, newValue in
+            store.updateSettings(newValue)
+            LoginItemService.setEnabled(newValue.launchAtLogin)
+        }
+    }
+}
+
+struct ServerEditor: View {
+    @EnvironmentObject private var store: PersistenceStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var server: Server
+
+    init(server: Server?) {
+        _server = State(initialValue: server ?? Server(name: "dev"))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(server.name.isEmpty ? "Add Server" : "Edit Server")
+                .font(.title2.bold())
+
+            TextField("Name", text: $server.name)
+            TextField("SSH host / IP", text: $server.sshHost)
+            TextField("SSH user", text: $server.sshUser)
+            TextField("SSH port", value: $server.sshPort, format: .number)
+            HStack {
+                TextField("Private key path", text: $server.privateKeyPath)
+                Button("Choose Key") { chooseKey() }
+            }
+
+            Text("Passphrase is requested by ssh-agent or stored in Keychain if enabled by macOS.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                Button("Save Server") {
+                    store.upsertServer(server)
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(server.name.isEmpty || server.sshHost.isEmpty || server.sshUser.isEmpty)
+            }
+        }
+        .padding(24)
+        .frame(width: 460)
+    }
+
+    private func chooseKey() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            server.privateKeyPath = url.path(percentEncoded: false)
+        }
+    }
+}
+
+struct TunnelEditor: View {
+    @EnvironmentObject private var store: PersistenceStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var tunnel: Tunnel
+
+    init(tunnel: Tunnel?, initialSelection: SidebarSelection) {
+        var draft = tunnel ?? Tunnel()
+        if case .server(let serverID) = initialSelection, draft.serverID == nil {
+            draft.serverID = serverID
+        }
+        _tunnel = State(initialValue: draft)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(tunnel.name.isEmpty ? "Add Tunnel" : "Edit Tunnel")
+                .font(.title2.bold())
+
+            TextField("Tunnel name", text: $tunnel.name)
+            Picker("Server", selection: $tunnel.serverID) {
+                Text("No server").tag(Optional<UUID>.none)
+                ForEach(store.config.servers) { server in
+                    Text(server.name).tag(Optional(server.id))
+                }
+            }
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
+                GridRow {
+                    TextField("Local bind host", text: $tunnel.localBindHost)
+                    TextField("Local port", value: $tunnel.localPort, format: .number)
+                }
+                GridRow {
+                    TextField("Remote host", text: $tunnel.remoteHost)
+                    TextField("Remote port", value: $tunnel.remotePort, format: .number)
+                }
+            }
+            TextField("Browser URL", text: $tunnel.browserURL)
+            Toggle("Auto connect", isOn: $tunnel.autoConnect)
+            Toggle("Open browser after successful connect", isOn: $tunnel.openAfterConnect)
+            Toggle("Favorite", isOn: $tunnel.isFavorite)
+
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                Button("Save Tunnel") {
+                    store.upsertTunnel(tunnel)
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(tunnel.name.isEmpty || tunnel.serverID == nil)
+            }
+        }
+        .padding(24)
+        .frame(width: 520)
+    }
+}
+
+struct FolderEditor: View {
+    @EnvironmentObject private var store: PersistenceStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var folder: TunnelFolder
+
+    init(folder: TunnelFolder?) {
+        _folder = State(initialValue: folder ?? TunnelFolder(name: "Observability"))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(folder.name.isEmpty ? "Add Folder" : "Edit Folder")
+                .font(.title2.bold())
+            TextField("Folder name", text: $folder.name)
+            List(store.config.tunnels) { tunnel in
+                Toggle(tunnel.name, isOn: Binding(
+                    get: { folder.tunnelIDs.contains(tunnel.id) },
+                    set: { isOn in
+                        if isOn {
+                            if folder.tunnelIDs.contains(tunnel.id) == false {
+                                folder.tunnelIDs.append(tunnel.id)
+                            }
+                        } else {
+                            folder.tunnelIDs.removeAll { $0 == tunnel.id }
+                        }
+                    }
+                ))
+            }
+            .frame(height: 220)
+
+            HStack {
+                if store.config.folders.contains(where: { $0.id == folder.id }) {
+                    Button("Delete Folder", role: .destructive) {
+                        store.deleteFolder(folder)
+                        dismiss()
+                    }
+                }
+                Spacer()
+                Button("Cancel") { dismiss() }
+                Button("Save Folder") {
+                    store.upsertFolder(folder)
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(folder.name.isEmpty)
+            }
+        }
+        .padding(24)
+        .frame(width: 480)
+    }
+}
+
+struct TunnelLogView: View {
+    @EnvironmentObject private var store: PersistenceStore
+    @EnvironmentObject private var tunnelManager: TunnelManager
+    @Environment(\.dismiss) private var dismiss
+    let tunnel: Tunnel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(tunnel.name)
+                        .font(.title2.bold())
+                    Text(routeText)
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                StatusBadge(status: runtime.status)
+            }
+
+            if let error = runtime.lastError {
+                Text(error)
+                    .foregroundStyle(.red)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            }
+
+            ScrollView {
+                Text(runtime.log.isEmpty ? "No SSH output yet." : runtime.log)
+                    .font(.caption.monospaced())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                    .padding(12)
+            }
+            .frame(width: 680, height: 320)
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
+            )
+
+            HStack {
+                Button("Copy Log") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(runtime.log, forType: .string)
+                }
+                Spacer()
+                Button("Close") { dismiss() }
+            }
+        }
+        .padding(24)
+    }
+
+    private var runtime: TunnelRuntime {
+        tunnelManager.runtime(for: tunnel)
+    }
+
+    private var routeText: String {
+        let serverName = store.server(for: tunnel)?.name ?? "No server"
+        return "\(serverName): \(tunnel.localBindHost):\(tunnel.localPort) -> \(tunnel.remoteHost):\(tunnel.remotePort)"
+    }
+}
+
+struct MenuBarPanel: View {
+    @EnvironmentObject private var store: PersistenceStore
+    @EnvironmentObject private var tunnelManager: TunnelManager
+    let openWindow: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("tunnelist")
+                    .font(.headline)
+                Spacer()
+                Text("\(connectedCount) connected")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.green)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.green.opacity(0.12), in: Capsule())
+            }
+
+            Divider()
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(store.config.servers) { server in
+                        Text(server.name)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        ForEach(store.config.tunnels.filter { $0.serverID == server.id }) { tunnel in
+                            MenuBarTunnelRow(tunnel: tunnel)
+                        }
+                    }
+                    let noServer = store.config.tunnels.filter { $0.serverID == nil }
+                    if noServer.isEmpty == false {
+                        Text("No server")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        ForEach(noServer) { tunnel in
+                            MenuBarTunnelRow(tunnel: tunnel)
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: 360)
+
+            Divider()
+
+            HStack {
+                Button("Connect all") {
+                    for tunnel in store.config.tunnels {
+                        tunnelManager.connect(tunnel, server: store.server(for: tunnel))
+                    }
+                }
+                Button("Disconnect all") {
+                    tunnelManager.disconnectAll()
+                }
+                Button("Open window") {
+                    openWindow()
+                }
+            }
+            HStack {
+                Button("Preferences") { openWindow() }
+                Spacer()
+                Button("Quit tunnelist") {
+                    tunnelManager.disconnectAll()
+                    NSApp.terminate(nil)
+                }
+            }
+            .font(.caption)
+        }
+        .padding(16)
+        .frame(width: 460)
+    }
+
+    private var connectedCount: Int {
+        store.config.tunnels.filter { tunnelManager.status(for: $0) == .connected }.count
+    }
+}
+
+struct MenuBarTunnelRow: View {
+    @EnvironmentObject private var store: PersistenceStore
+    @EnvironmentObject private var tunnelManager: TunnelManager
+    let tunnel: Tunnel
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tunnel.name)
+                    .font(.subheadline.weight(.medium))
+                Text(tunnel.browserURL.replacingOccurrences(of: "http://", with: ""))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            StatusBadge(status: tunnelManager.status(for: tunnel))
+            Button {
+                if let url = URL(string: tunnel.browserURL) {
+                    NSWorkspace.shared.open(url)
+                }
+            } label: {
+                Label("Open", systemImage: "globe")
+            }
+            Toggle("", isOn: Binding(
+                get: { tunnelManager.status(for: tunnel).isActive },
+                set: { _ in tunnelManager.toggle(tunnel, server: store.server(for: tunnel)) }
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+        }
+        .padding(8)
+        .background(.background, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
+        )
+    }
+}

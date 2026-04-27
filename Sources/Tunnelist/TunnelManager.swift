@@ -1,0 +1,196 @@
+import AppKit
+import Foundation
+
+@MainActor
+final class TunnelManager: ObservableObject {
+    @Published private(set) var runtimes: [UUID: TunnelRuntime] = [:]
+
+    private var processes: [UUID: Process] = [:]
+    private var pipes: [UUID: [Pipe]] = [:]
+
+    func runtime(for tunnel: Tunnel) -> TunnelRuntime {
+        runtimes[tunnel.id] ?? TunnelRuntime()
+    }
+
+    func status(for tunnel: Tunnel) -> TunnelStatus {
+        runtime(for: tunnel).status
+    }
+
+    func connect(_ tunnel: Tunnel, server: Server?) {
+        guard status(for: tunnel).isActive == false else { return }
+        guard let server else {
+            setFailed(tunnel.id, "No server selected for this tunnel.")
+            return
+        }
+        guard FileManager.default.isReadableFile(atPath: expandedPath(server.privateKeyPath)) else {
+            setFailed(tunnel.id, "Private key is not readable: \(server.privateKeyPath)")
+            return
+        }
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+        process.arguments = sshArguments(tunnel: tunnel, server: server)
+
+        let outputPipe = Pipe()
+        let errorPipe = Pipe()
+        process.standardOutput = outputPipe
+        process.standardError = errorPipe
+        pipes[tunnel.id] = [outputPipe, errorPipe]
+
+        outputPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard data.isEmpty == false, let text = String(data: data, encoding: .utf8) else { return }
+            Task { @MainActor in self?.appendLog(tunnel.id, text) }
+        }
+        errorPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard data.isEmpty == false, let text = String(data: data, encoding: .utf8) else { return }
+            Task { @MainActor in self?.appendLog(tunnel.id, text) }
+        }
+
+        process.terminationHandler = { [weak self] terminated in
+            Task { @MainActor in
+                self?.handleTermination(tunnelID: tunnel.id, status: terminated.terminationStatus)
+            }
+        }
+
+        runtimes[tunnel.id] = TunnelRuntime(
+            status: .connecting,
+            log: "$ /usr/bin/ssh \(process.arguments?.joined(separator: " ") ?? "")\n",
+            startedAt: Date(),
+            lastError: nil
+        )
+
+        do {
+            try process.run()
+            processes[tunnel.id] = process
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                guard let self, self.processes[tunnel.id]?.isRunning == true else { return }
+                var runtime = self.runtime(for: tunnel)
+                if runtime.status == .connecting {
+                    runtime.status = .connected
+                    self.runtimes[tunnel.id] = runtime
+                    if tunnel.openAfterConnect, let url = URL(string: tunnel.browserURL) {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
+        } catch {
+            setFailed(tunnel.id, "Failed to start ssh: \(error.localizedDescription)")
+        }
+    }
+
+    func disconnect(_ tunnel: Tunnel) {
+        disconnect(tunnel.id)
+    }
+
+    func disconnect(_ tunnelID: UUID) {
+        guard let process = processes[tunnelID] else {
+            setDisconnected(tunnelID)
+            return
+        }
+        process.terminate()
+        cleanup(tunnelID)
+        setDisconnected(tunnelID)
+    }
+
+    func disconnectAll() {
+        for tunnelID in Array(processes.keys) {
+            disconnect(tunnelID)
+        }
+    }
+
+    func toggle(_ tunnel: Tunnel, server: Server?) {
+        if status(for: tunnel).isActive {
+            disconnect(tunnel)
+        } else {
+            connect(tunnel, server: server)
+        }
+    }
+
+    func sshArguments(tunnel: Tunnel, server: Server) -> [String] {
+        [
+            "-N",
+            "-o", "ExitOnForwardFailure=yes",
+            "-o", "ServerAliveInterval=30",
+            "-o", "ServerAliveCountMax=3",
+            "-L", "\(tunnel.localBindHost):\(tunnel.localPort):\(tunnel.remoteHost):\(tunnel.remotePort)",
+            "-i", expandedPath(server.privateKeyPath),
+            "-p", String(server.sshPort),
+            "\(server.sshUser)@\(server.sshHost)"
+        ]
+    }
+
+    private func expandedPath(_ path: String) -> String {
+        NSString(string: path).expandingTildeInPath
+    }
+
+    private func appendLog(_ tunnelID: UUID, _ text: String) {
+        var runtime = runtimes[tunnelID] ?? TunnelRuntime()
+        runtime.log += text
+        runtimes[tunnelID] = runtime
+    }
+
+    private func setFailed(_ tunnelID: UUID, _ message: String) {
+        cleanup(tunnelID)
+        var runtime = runtimes[tunnelID] ?? TunnelRuntime()
+        runtime.status = .failed
+        runtime.lastError = message
+        runtime.log += message + "\n"
+        runtimes[tunnelID] = runtime
+    }
+
+    private func setDisconnected(_ tunnelID: UUID) {
+        var runtime = runtimes[tunnelID] ?? TunnelRuntime()
+        runtime.status = .disconnected
+        runtimes[tunnelID] = runtime
+    }
+
+    private func handleTermination(tunnelID: UUID, status: Int32) {
+        cleanup(tunnelID)
+        var runtime = runtimes[tunnelID] ?? TunnelRuntime()
+        if runtime.status == .disconnected {
+            runtimes[tunnelID] = runtime
+            return
+        }
+        if status == 0 {
+            runtime.status = .disconnected
+        } else {
+            runtime.status = .failed
+            runtime.lastError = friendlyError(from: runtime.log, fallback: "ssh exited with status \(status)")
+            runtime.log += "ssh exited with status \(status)\n"
+        }
+        runtimes[tunnelID] = runtime
+    }
+
+    private func friendlyError(from log: String, fallback: String) -> String {
+        let lowercased = log.lowercased()
+        if lowercased.contains("address already in use") || lowercased.contains("cannot listen to port") {
+            return "Local port is already in use. Change the local port or stop the conflicting process."
+        }
+        if lowercased.contains("permission denied") {
+            return "SSH authentication failed. Check user, private key, passphrase, and server access."
+        }
+        if lowercased.contains("host key verification failed") || lowercased.contains("no hostkey alg") {
+            return "SSH host key verification failed. Connect once in Terminal or update known_hosts."
+        }
+        if lowercased.contains("could not resolve hostname") {
+            return "SSH host could not be resolved. Check the server host/IP."
+        }
+        if lowercased.contains("connection refused") {
+            return "SSH connection was refused. Check host, SSH port, and firewall rules."
+        }
+        if lowercased.contains("operation timed out") || lowercased.contains("connection timed out") {
+            return "SSH connection timed out. Check network access and firewall rules."
+        }
+        return fallback
+    }
+
+    private func cleanup(_ tunnelID: UUID) {
+        processes.removeValue(forKey: tunnelID)
+        pipes[tunnelID]?.forEach {
+            $0.fileHandleForReading.readabilityHandler = nil
+        }
+        pipes.removeValue(forKey: tunnelID)
+    }
+}
