@@ -283,7 +283,7 @@ struct HeaderView: View {
             HStack {
                 secondaryActions()
             }
-            .frame(minWidth: 190, alignment: .trailing)
+            .frame(width: 240, alignment: .trailing)
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 18)
@@ -307,10 +307,9 @@ struct TunnelRow: View {
                         .font(.subheadline.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
+                .frame(minWidth: 150, maxWidth: .infinity, alignment: .leading)
 
-                Spacer()
-
-                Badge(text: store.server(for: tunnel)?.name ?? "No server", color: .blue)
+                Badge(text: store.server(for: tunnel)?.name ?? "No server", color: .blue, minWidth: 86, maxWidth: 132)
                 StatusBadge(status: tunnelManager.status(for: tunnel))
 
                 Button {
@@ -328,8 +327,6 @@ struct TunnelRow: View {
                 .toggleStyle(.switch)
                 .labelsHidden()
                 .disabled(isDisabledByServerKey)
-
-                Spacer(minLength: 12)
 
                 ActionMenuButton(help: "Tunnel actions") {
                     Button("Edit Tunnel") { sheet = .tunnel(tunnel) }
@@ -398,10 +395,22 @@ struct TunnelRow: View {
 struct Badge: View {
     let text: String
     let color: Color
+    let minWidth: CGFloat?
+    let maxWidth: CGFloat?
+
+    init(text: String, color: Color, minWidth: CGFloat? = nil, maxWidth: CGFloat? = nil) {
+        self.text = text
+        self.color = color
+        self.minWidth = minWidth
+        self.maxWidth = maxWidth
+    }
 
     var body: some View {
         Text(text)
             .font(.caption.weight(.medium))
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(minWidth: minWidth ?? 0, maxWidth: maxWidth, alignment: .center)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .foregroundStyle(color)
@@ -478,9 +487,10 @@ struct ActionMenuButton<Content: View>: View {
         Menu {
             content()
         } label: {
-            Image(systemName: "pencil.circle")
-                .font(.system(size: 20, weight: .medium))
-                .frame(width: 30, height: 30)
+            Image(systemName: "ellipsis.circle.fill")
+                .font(.system(size: 28, weight: .semibold))
+                .symbolRenderingMode(.hierarchical)
+                .frame(width: 38, height: 38)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -521,9 +531,9 @@ struct ServerHeaderActions: View {
                     Button("Delete Server", role: .destructive, action: deleteAction)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            .frame(width: 190, alignment: .trailing)
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
+        .frame(width: 240, alignment: .trailing)
     }
 }
 
