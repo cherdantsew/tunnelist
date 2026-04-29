@@ -62,14 +62,27 @@ final class TunnelManager: ObservableObject {
             setFailed(tunnel.id, "Private key is not readable: \(server.privateKeyPath)")
             return
         }
-        if let portError = PortAvailability.check(host: tunnel.localBindHost, port: tunnel.localPort) {
-            setFailed(tunnel.id, portError, portConflict: PortAvailability.conflict(host: tunnel.localBindHost, port: tunnel.localPort))
+
+        let localHost = tunnel.localBindHost
+        let localPort: Int
+        if tunnel.useRandomLocalPort {
+            guard let randomPort = PortAvailability.randomFreePort(host: localHost) else {
+                setFailed(tunnel.id, "Could not find a free local port in \(PortAvailability.randomPortRange.lowerBound)-\(PortAvailability.randomPortRange.upperBound).")
+                return
+            }
+            localPort = randomPort
+        } else {
+            localPort = tunnel.localPort
+        }
+
+        if let portError = PortAvailability.check(host: localHost, port: localPort) {
+            setFailed(tunnel.id, portError, portConflict: PortAvailability.conflict(host: localHost, port: localPort))
             return
         }
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        process.arguments = sshArguments(tunnel: tunnel, server: server)
+        process.arguments = sshArguments(tunnel: tunnel, server: server, localPort: localPort)
 
         let outputPipe = Pipe()
         let errorPipe = Pipe()
@@ -98,20 +111,23 @@ final class TunnelManager: ObservableObject {
             status: .connecting,
             log: "$ /usr/bin/ssh \(process.arguments?.joined(separator: " ") ?? "")\n",
             startedAt: Date(),
-            lastError: nil
+            lastError: nil,
+            activeLocalHost: localHost,
+            activeLocalPort: localPort,
+            activeBrowserURL: browserURL(for: tunnel, localHost: localHost, localPort: localPort)
         )
 
         do {
             try process.run()
             processes[tunnel.id] = process
-            localEndpoints[tunnel.id] = (tunnel.localBindHost, tunnel.localPort)
+            localEndpoints[tunnel.id] = (localHost, localPort)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                 guard let self, self.processes[tunnel.id]?.isRunning == true else { return }
                 var runtime = self.runtime(for: tunnel)
                 if runtime.status == .connecting {
                     runtime.status = .connected
                     self.runtimes[tunnel.id] = runtime
-                    if openBrowserOnSuccess, tunnel.openAfterConnect, let url = URL(string: tunnel.browserURL) {
+                    if openBrowserOnSuccess, tunnel.openAfterConnect, let urlString = runtime.activeBrowserURL, let url = URL(string: urlString) {
                         NSWorkspace.shared.open(url)
                     }
                 }
@@ -208,13 +224,29 @@ final class TunnelManager: ObservableObject {
         }
     }
 
-    func sshArguments(tunnel: Tunnel, server: Server) -> [String] {
-        [
+    func browserURL(for tunnel: Tunnel) -> String {
+        runtime(for: tunnel).activeBrowserURL ?? browserURL(for: tunnel, localHost: tunnel.localBindHost, localPort: tunnel.localPort)
+    }
+
+    func displayLocalEndpoint(for tunnel: Tunnel) -> String {
+        let runtime = runtime(for: tunnel)
+        if let activeHost = runtime.activeLocalHost, let activePort = runtime.activeLocalPort {
+            return "\(activeHost):\(activePort)"
+        }
+        if tunnel.useRandomLocalPort {
+            return "\(tunnel.localBindHost):random"
+        }
+        return "\(tunnel.localBindHost):\(tunnel.localPort)"
+    }
+
+    func sshArguments(tunnel: Tunnel, server: Server, localPort: Int? = nil) -> [String] {
+        let selectedLocalPort = localPort ?? tunnel.localPort
+        return [
             "-N",
             "-o", "ExitOnForwardFailure=yes",
             "-o", "ServerAliveInterval=30",
             "-o", "ServerAliveCountMax=3",
-            "-L", "\(tunnel.localBindHost):\(tunnel.localPort):\(tunnel.remoteHost):\(tunnel.remotePort)",
+            "-L", "\(tunnel.localBindHost):\(selectedLocalPort):\(tunnel.remoteHost):\(tunnel.remotePort)",
             "-i", expandedPath(server.privateKeyPath),
             "-p", String(server.sshPort),
             "\(server.sshUser)@\(server.sshHost)"
@@ -243,6 +275,16 @@ final class TunnelManager: ObservableObject {
         NSString(string: path).expandingTildeInPath
     }
 
+    private func browserURL(for tunnel: Tunnel, localHost: String, localPort: Int) -> String {
+        let browserHost = localHost == "127.0.0.1" ? "localhost" : localHost
+        guard var components = URLComponents(string: tunnel.browserURL), components.scheme != nil else {
+            return "http://\(browserHost):\(localPort)"
+        }
+        components.host = browserHost
+        components.port = localPort
+        return components.string ?? "http://\(browserHost):\(localPort)"
+    }
+
     private func appendLog(_ tunnelID: UUID, _ text: String) {
         var runtime = runtimes[tunnelID] ?? TunnelRuntime()
         runtime.log += text
@@ -255,6 +297,9 @@ final class TunnelManager: ObservableObject {
         runtime.status = .failed
         runtime.lastError = message
         runtime.portConflict = portConflict
+        runtime.activeLocalHost = nil
+        runtime.activeLocalPort = nil
+        runtime.activeBrowserURL = nil
         runtime.log += message + "\n"
         runtimes[tunnelID] = runtime
     }
@@ -263,6 +308,9 @@ final class TunnelManager: ObservableObject {
         var runtime = runtimes[tunnelID] ?? TunnelRuntime()
         runtime.status = .disconnected
         runtime.portConflict = nil
+        runtime.activeLocalHost = nil
+        runtime.activeLocalPort = nil
+        runtime.activeBrowserURL = nil
         runtimes[tunnelID] = runtime
     }
 

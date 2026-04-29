@@ -303,7 +303,7 @@ struct TunnelRow: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(tunnel.name.isEmpty ? "Untitled tunnel" : tunnel.name)
                         .font(.headline)
-                    Text("\(tunnel.localBindHost):\(tunnel.localPort) -> \(tunnel.remoteHost):\(tunnel.remotePort)")
+                    Text("\(tunnelManager.displayLocalEndpoint(for: tunnel)) -> \(tunnel.remoteHost):\(tunnel.remotePort)")
                         .font(.subheadline.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -317,7 +317,7 @@ struct TunnelRow: View {
                 } label: {
                     Label("Open", systemImage: "globe")
                 }
-                .disabled(isDisabledByServerKey || tunnel.browserURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || tunnelManager.status(for: tunnel) != .connected)
+                .disabled(isDisabledByServerKey || tunnelManager.browserURL(for: tunnel).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || tunnelManager.status(for: tunnel) != .connected)
                 .help(openHelpText)
 
                 Toggle("", isOn: Binding(
@@ -383,7 +383,7 @@ struct TunnelRow: View {
     }
 
     private func openURL() {
-        guard let url = URL(string: tunnel.browserURL) else { return }
+        guard let url = URL(string: tunnelManager.browserURL(for: tunnel)) else { return }
         NSWorkspace.shared.open(url)
     }
 
@@ -954,20 +954,45 @@ struct TunnelEditor: View {
                 title: "Local endpoint on this Mac",
                 subtitle: "This is what you will open locally. Keep host as 127.0.0.1 unless you intentionally want other devices on your network to use this tunnel."
             ) {
-                HStack(alignment: .top, spacing: 12) {
-                    labeledField(title: "Local bind host", help: "Address on your Mac. Safe default: 127.0.0.1.") {
-                        TextField("127.0.0.1", text: $tunnel.localBindHost)
-                            .onChange(of: tunnel.localBindHost) { _, _ in
-                                validationError = nil
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle("Use a random free local port on every connect", isOn: $tunnel.useRandomLocalPort)
+                        .onChange(of: tunnel.useRandomLocalPort) { _, enabled in
+                            validationError = nil
+                            if enabled {
+                                updateBrowserURLFromLocalEndpoint(force: true)
+                            } else {
                                 updateBrowserURLFromLocalEndpoint()
                             }
+                        }
+
+                    HStack(alignment: .top, spacing: 12) {
+                        labeledField(title: "Local bind host", help: "Address on your Mac. Safe default: 127.0.0.1.") {
+                            TextField("127.0.0.1", text: $tunnel.localBindHost)
+                                .onChange(of: tunnel.localBindHost) { _, _ in
+                                    validationError = nil
+                                    updateBrowserURLFromLocalEndpoint()
+                                }
+                        }
+                        labeledField(
+                            title: "Local port",
+                            help: tunnel.useRandomLocalPort
+                                ? "Disabled in random mode. Tunnelist will choose a free port from \(PortAvailability.randomPortRange.lowerBound)-\(PortAvailability.randomPortRange.upperBound) when connecting."
+                                : "Port opened on your Mac, for example 3000."
+                        ) {
+                            TextField("3000", value: $tunnel.localPort, format: .number)
+                                .disabled(tunnel.useRandomLocalPort)
+                                .onChange(of: tunnel.localPort) { _, _ in
+                                    validationError = nil
+                                    updateBrowserURLFromLocalEndpoint()
+                                }
+                        }
                     }
-                    labeledField(title: "Local port", help: "Port opened on your Mac, for example 3000.") {
-                        TextField("3000", value: $tunnel.localPort, format: .number)
-                            .onChange(of: tunnel.localPort) { _, _ in
-                                validationError = nil
-                                updateBrowserURLFromLocalEndpoint()
-                            }
+
+                    if tunnel.useRandomLocalPort {
+                        Text("Each new connection gets a free high port. The Open button will use the actual selected port after the tunnel connects.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -995,9 +1020,11 @@ struct TunnelEditor: View {
 
             endpointCard(
                 title: "Browser URL",
-                subtitle: "This is opened by the globe Open button. Usually it points to localhost plus the local port above."
+                subtitle: tunnel.useRandomLocalPort
+                    ? "In random-port mode Tunnelist opens localhost with the selected runtime port. You can still keep a path in this URL."
+                    : "This is opened by the globe Open button. Usually it points to localhost plus the local port above."
             ) {
-                labeledField(title: "URL opened from this Mac", help: "Example: http://localhost:3000 or http://localhost:3000/d/grafana.") {
+                labeledField(title: "URL opened from this Mac", help: browserURLHelpText) {
                     TextField("http://localhost:\(tunnel.localPort)", text: $tunnel.browserURL)
                         .onChange(of: tunnel.browserURL) { _, _ in
                             browserURLWasEdited = true
@@ -1054,12 +1081,30 @@ struct TunnelEditor: View {
         let server = selectedServer
         let destination = server.map { "\($0.sshUser)@\($0.sshHost)" } ?? "<ssh-user>@<server-host>"
         let sshPort = server.map { String($0.sshPort) } ?? "22"
-        return "ssh -N -L \(tunnel.localBindHost):\(tunnel.localPort):\(tunnel.remoteHost):\(tunnel.remotePort) -p \(sshPort) \(destination)"
+        let localPort = tunnel.useRandomLocalPort ? "<random \(PortAvailability.randomPortRange.lowerBound)-\(PortAvailability.randomPortRange.upperBound)>" : String(tunnel.localPort)
+        return "ssh -N -L \(tunnel.localBindHost):\(localPort):\(tunnel.remoteHost):\(tunnel.remotePort) -p \(sshPort) \(destination)"
+    }
+
+    private var browserURLHelpText: String {
+        if tunnel.useRandomLocalPort {
+            return "Example with path: http://localhost/d/grafana. The runtime port is inserted automatically on connect."
+        }
+        return "Example: http://localhost:3000 or http://localhost:3000/d/grafana."
     }
 
     private func updateBrowserURLFromLocalEndpoint(force: Bool = false) {
         guard force || browserURLWasEdited == false else { return }
         let host = tunnel.localBindHost == "127.0.0.1" ? "localhost" : tunnel.localBindHost
+        if tunnel.useRandomLocalPort {
+            if var components = URLComponents(string: tunnel.browserURL), components.scheme != nil {
+                components.host = host
+                components.port = nil
+                tunnel.browserURL = components.string ?? "http://\(host)"
+            } else {
+                tunnel.browserURL = "http://\(host)"
+            }
+            return
+        }
         tunnel.browserURL = "http://\(host):\(tunnel.localPort)"
     }
 
@@ -1077,17 +1122,21 @@ struct TunnelEditor: View {
     }
 
     private func localEndpointValidationError() -> String? {
-        if let duplicate = store.config.tunnels.first(where: {
-            $0.id != tunnel.id &&
-            $0.localBindHost == tunnel.localBindHost &&
-            $0.localPort == tunnel.localPort
-        }) {
-            return "Another tunnel already uses \(tunnel.localBindHost):\(tunnel.localPort): \(duplicate.name). Pick another local port."
+        if tunnel.useRandomLocalPort == false {
+            if let duplicate = store.config.tunnels.first(where: {
+                $0.id != tunnel.id &&
+                $0.useRandomLocalPort == false &&
+                $0.localBindHost == tunnel.localBindHost &&
+                $0.localPort == tunnel.localPort
+            }) {
+                return "Another tunnel already uses \(tunnel.localBindHost):\(tunnel.localPort): \(duplicate.name). Pick another local port."
+            }
+            if originalTunnelIsActiveWithSameLocalEndpoint {
+                return nil
+            }
+            return PortAvailability.check(host: tunnel.localBindHost, port: tunnel.localPort)
         }
-        if originalTunnelIsActiveWithSameLocalEndpoint {
-            return nil
-        }
-        return PortAvailability.check(host: tunnel.localBindHost, port: tunnel.localPort)
+        return nil
     }
 
     private var originalTunnelIsActiveWithSameLocalEndpoint: Bool {
@@ -1252,7 +1301,7 @@ struct TunnelLogView: View {
 
     private var routeText: String {
         let serverName = store.server(for: tunnel)?.name ?? "No server"
-        return "\(serverName): \(tunnel.localBindHost):\(tunnel.localPort) -> \(tunnel.remoteHost):\(tunnel.remotePort)"
+        return "\(serverName): \(tunnelManager.displayLocalEndpoint(for: tunnel)) -> \(tunnel.remoteHost):\(tunnel.remotePort)"
     }
 }
 
@@ -1344,14 +1393,14 @@ struct MenuBarTunnelRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(tunnel.name)
                     .font(.subheadline.weight(.medium))
-                Text(tunnel.browserURL.replacingOccurrences(of: "http://", with: ""))
+                Text(tunnelManager.browserURL(for: tunnel).replacingOccurrences(of: "http://", with: ""))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer()
             StatusBadge(status: tunnelManager.status(for: tunnel))
             Button {
-                if let url = URL(string: tunnel.browserURL) {
+                if let url = URL(string: tunnelManager.browserURL(for: tunnel)) {
                     NSWorkspace.shared.open(url)
                 }
             } label: {

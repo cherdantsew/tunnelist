@@ -38,6 +38,8 @@ struct PortConflict: Equatable, Sendable {
 }
 
 enum PortAvailability {
+    static let randomPortRange = 49152...65535
+
     static func check(host: String, port: Int) -> String? {
         guard (1...65535).contains(port) else {
             return "Local port must be between 1 and 65535."
@@ -75,6 +77,15 @@ enum PortAvailability {
         }
 
         return "Local port \(port) cannot be used: \(String(cString: strerror(errno)))."
+    }
+
+    static func randomFreePort(host: String, attempts: Int = 80) -> Int? {
+        let candidates = Array(randomPortRange).shuffled().prefix(attempts)
+        for port in candidates where check(host: host, port: port) == nil {
+            return port
+        }
+
+        return randomPortRange.first { check(host: host, port: $0) == nil }
     }
 
     static func conflict(host: String, port: Int) -> PortConflict? {

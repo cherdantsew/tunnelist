@@ -45,6 +45,7 @@ struct Tunnel: Codable, Identifiable, Hashable, Sendable {
     var serverID: UUID?
     var localBindHost: String
     var localPort: Int
+    var useRandomLocalPort: Bool
     var remoteHost: String
     var remotePort: Int
     var browserURL: String
@@ -58,6 +59,7 @@ struct Tunnel: Codable, Identifiable, Hashable, Sendable {
         serverID: UUID? = nil,
         localBindHost: String = "127.0.0.1",
         localPort: Int = 3000,
+        useRandomLocalPort: Bool = false,
         remoteHost: String = "127.0.0.1",
         remotePort: Int = 3000,
         browserURL: String = "http://localhost:3000",
@@ -70,12 +72,44 @@ struct Tunnel: Codable, Identifiable, Hashable, Sendable {
         self.serverID = serverID
         self.localBindHost = localBindHost
         self.localPort = localPort
+        self.useRandomLocalPort = useRandomLocalPort
         self.remoteHost = remoteHost
         self.remotePort = remotePort
         self.browserURL = browserURL
         self.autoConnect = autoConnect
         self.openAfterConnect = openAfterConnect
         self.isFavorite = isFavorite
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case serverID
+        case localBindHost
+        case localPort
+        case useRandomLocalPort
+        case remoteHost
+        case remotePort
+        case browserURL
+        case autoConnect
+        case openAfterConnect
+        case isFavorite
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        serverID = try container.decodeIfPresent(UUID.self, forKey: .serverID)
+        localBindHost = try container.decode(String.self, forKey: .localBindHost)
+        localPort = try container.decode(Int.self, forKey: .localPort)
+        useRandomLocalPort = try container.decodeIfPresent(Bool.self, forKey: .useRandomLocalPort) ?? false
+        remoteHost = try container.decode(String.self, forKey: .remoteHost)
+        remotePort = try container.decode(Int.self, forKey: .remotePort)
+        browserURL = try container.decode(String.self, forKey: .browserURL)
+        autoConnect = try container.decode(Bool.self, forKey: .autoConnect)
+        openAfterConnect = try container.decode(Bool.self, forKey: .openAfterConnect)
+        isFavorite = try container.decode(Bool.self, forKey: .isFavorite)
     }
 }
 
@@ -116,6 +150,9 @@ struct TunnelRuntime: Equatable, Sendable {
     var startedAt: Date?
     var lastError: String?
     var portConflict: PortConflict?
+    var activeLocalHost: String?
+    var activeLocalPort: Int?
+    var activeBrowserURL: String?
 }
 
 enum SidebarSelection: Hashable {
