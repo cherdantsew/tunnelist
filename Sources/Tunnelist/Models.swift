@@ -131,6 +131,42 @@ struct AppSettings: Codable, Equatable, Sendable {
     var keepRunningAfterWindowClose: Bool = true
     var launchAtLogin: Bool = false
     var autoConnectOnAppStart: Bool = false
+    var enableProcessKillActions: Bool = false
+
+    private enum CodingKeys: String, CodingKey {
+        case showMenuBarIcon
+        case showDockIcon
+        case keepRunningAfterWindowClose
+        case launchAtLogin
+        case autoConnectOnAppStart
+        case enableProcessKillActions
+    }
+
+    init(
+        showMenuBarIcon: Bool = true,
+        showDockIcon: Bool = true,
+        keepRunningAfterWindowClose: Bool = true,
+        launchAtLogin: Bool = false,
+        autoConnectOnAppStart: Bool = false,
+        enableProcessKillActions: Bool = false
+    ) {
+        self.showMenuBarIcon = showMenuBarIcon
+        self.showDockIcon = showDockIcon
+        self.keepRunningAfterWindowClose = keepRunningAfterWindowClose
+        self.launchAtLogin = launchAtLogin
+        self.autoConnectOnAppStart = autoConnectOnAppStart
+        self.enableProcessKillActions = enableProcessKillActions
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        showMenuBarIcon = try container.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon) ?? true
+        showDockIcon = try container.decodeIfPresent(Bool.self, forKey: .showDockIcon) ?? true
+        keepRunningAfterWindowClose = try container.decodeIfPresent(Bool.self, forKey: .keepRunningAfterWindowClose) ?? true
+        launchAtLogin = try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
+        autoConnectOnAppStart = try container.decodeIfPresent(Bool.self, forKey: .autoConnectOnAppStart) ?? false
+        enableProcessKillActions = try container.decodeIfPresent(Bool.self, forKey: .enableProcessKillActions) ?? false
+    }
 }
 
 enum TunnelStatus: String, Codable, Sendable {

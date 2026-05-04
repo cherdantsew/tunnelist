@@ -109,7 +109,7 @@ final class TunnelManager: ObservableObject {
 
         runtimes[tunnel.id] = TunnelRuntime(
             status: .connecting,
-            log: "$ /usr/bin/ssh \(process.arguments?.joined(separator: " ") ?? "")\n",
+            log: "$ /usr/bin/ssh \(redactedSSHArguments(tunnel: tunnel, server: server, localPort: localPort).joined(separator: " "))\n",
             startedAt: Date(),
             lastError: nil,
             activeLocalHost: localHost,
@@ -127,7 +127,7 @@ final class TunnelManager: ObservableObject {
                 if runtime.status == .connecting {
                     runtime.status = .connected
                     self.runtimes[tunnel.id] = runtime
-                    if openBrowserOnSuccess, tunnel.openAfterConnect, let urlString = runtime.activeBrowserURL, let url = URL(string: urlString) {
+                    if openBrowserOnSuccess, tunnel.openAfterConnect, let url = self.safeBrowserURL(for: tunnel) {
                         NSWorkspace.shared.open(url)
                     }
                 }
@@ -228,6 +228,17 @@ final class TunnelManager: ObservableObject {
         runtime(for: tunnel).activeBrowserURL ?? browserURL(for: tunnel, localHost: tunnel.localBindHost, localPort: tunnel.localPort)
     }
 
+    func safeBrowserURL(for tunnel: Tunnel) -> URL? {
+        let urlString = browserURL(for: tunnel)
+        guard let components = URLComponents(string: urlString),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let url = components.url else {
+            return nil
+        }
+        return url
+    }
+
     func displayLocalEndpoint(for tunnel: Tunnel) -> String {
         let runtime = runtime(for: tunnel)
         if let activeHost = runtime.activeLocalHost, let activePort = runtime.activeLocalPort {
@@ -250,6 +261,20 @@ final class TunnelManager: ObservableObject {
             "-i", expandedPath(server.privateKeyPath),
             "-p", String(server.sshPort),
             "\(server.sshUser)@\(server.sshHost)"
+        ]
+    }
+
+    func redactedSSHArguments(tunnel: Tunnel, server: Server, localPort: Int? = nil) -> [String] {
+        let selectedLocalPort = localPort ?? tunnel.localPort
+        return [
+            "-N",
+            "-o", "ExitOnForwardFailure=yes",
+            "-o", "ServerAliveInterval=30",
+            "-o", "ServerAliveCountMax=3",
+            "-L", "\(tunnel.localBindHost):\(selectedLocalPort):\(tunnel.remoteHost):\(tunnel.remotePort)",
+            "-i", "<private-key>",
+            "-p", String(server.sshPort),
+            "\(server.sshUser)@<server-host>"
         ]
     }
 

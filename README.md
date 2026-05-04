@@ -29,4 +29,6 @@ The app stores configuration in:
 
 Private key contents are not copied into the config. Tunnelist stores only the path to the key file.
 
+Exported configs intentionally remove private key paths. After importing a config on another Mac, edit each server and choose the private key file for that machine.
+
 The package script generates `Assets/Tunnelist.icns` and embeds it into the app bundle.

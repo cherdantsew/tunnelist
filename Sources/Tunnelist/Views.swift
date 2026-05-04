@@ -317,7 +317,7 @@ struct TunnelRow: View {
                 } label: {
                     Label("Open", systemImage: "globe")
                 }
-                .disabled(isDisabledByServerKey || tunnelManager.browserURL(for: tunnel).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || tunnelManager.status(for: tunnel) != .connected)
+                .disabled(isDisabledByServerKey || tunnelManager.safeBrowserURL(for: tunnel) == nil || tunnelManager.status(for: tunnel) != .connected)
                 .help(openHelpText)
 
                 Toggle("", isOn: Binding(
@@ -362,7 +362,7 @@ struct TunnelRow: View {
 
                     Spacer(minLength: 8)
 
-                    if runtime.portConflict?.pid != nil {
+                    if store.config.settings.enableProcessKillActions, runtime.portConflict?.pid != nil {
                         Button("Kill process", role: .destructive) {
                             confirmKillPortOwner(runtime.portConflict)
                         }
@@ -383,7 +383,7 @@ struct TunnelRow: View {
     }
 
     private func openURL() {
-        guard let url = URL(string: tunnelManager.browserURL(for: tunnel)) else { return }
+        guard let url = tunnelManager.safeBrowserURL(for: tunnel) else { return }
         NSWorkspace.shared.open(url)
     }
 
@@ -674,6 +674,10 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
             Section("Security defaults") {
+                Toggle("Enable Kill process actions", isOn: $settings.enableProcessKillActions)
+                Text("Keep this off unless you want tunnelist to show a destructive action for stopping another process that owns a local port.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Text("New tunnels bind to 127.0.0.1 by default. Private key contents are not copied into tunnelist config.")
                     .foregroundStyle(.secondary)
                 Text("Config path: \(store.configPath)")
@@ -686,6 +690,9 @@ struct SettingsView: View {
                     Button("Import Config") { importConfig() }
                 }
                 Text("Export saves servers, tunnels, folders and settings. Private key files and passphrases are not included.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text("Private key paths are removed from exported configs. After import, choose each private key again on that Mac.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text("Import replaces the current config. Servers with missing private keys are marked until you choose keys on this Mac.")
@@ -1113,6 +1120,10 @@ struct TunnelEditor: View {
             validationError = error
             return
         }
+        if let error = browserURLValidationError() {
+            validationError = error
+            return
+        }
         let shouldRestart = originalTunnel.map { tunnelManager.status(for: $0).isActive } ?? false
         store.upsertTunnel(tunnel)
         if shouldRestart {
@@ -1135,6 +1146,20 @@ struct TunnelEditor: View {
                 return nil
             }
             return PortAvailability.check(host: tunnel.localBindHost, port: tunnel.localPort)
+        }
+        return nil
+    }
+
+    private func browserURLValidationError() -> String? {
+        let value = tunnel.browserURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.isEmpty == false else {
+            return "Browser URL is required."
+        }
+        guard let components = URLComponents(string: value),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              components.host?.isEmpty == false else {
+            return "Browser URL must use http:// or https://."
         }
         return nil
     }
@@ -1400,13 +1425,13 @@ struct MenuBarTunnelRow: View {
             Spacer()
             StatusBadge(status: tunnelManager.status(for: tunnel))
             Button {
-                if let url = URL(string: tunnelManager.browserURL(for: tunnel)) {
+                if let url = tunnelManager.safeBrowserURL(for: tunnel) {
                     NSWorkspace.shared.open(url)
                 }
             } label: {
                 Label("Open", systemImage: "globe")
             }
-            .disabled(tunnelManager.status(for: tunnel) != .connected)
+            .disabled(tunnelManager.status(for: tunnel) != .connected || tunnelManager.safeBrowserURL(for: tunnel) == nil)
             Toggle("", isOn: Binding(
                 get: { tunnelManager.status(for: tunnel).isActive },
                 set: { _ in tunnelManager.toggle(tunnel, server: store.server(for: tunnel)) }

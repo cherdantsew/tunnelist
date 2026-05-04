@@ -110,7 +110,7 @@ final class PersistenceStore: ObservableObject {
     }
 
     func exportConfig(to destinationURL: URL) throws {
-        let data = try encoder.encode(config)
+        let data = try encoder.encode(redactedConfigForExport())
         try data.write(to: destinationURL, options: [.atomic])
     }
 
@@ -152,5 +152,13 @@ final class PersistenceStore: ObservableObject {
     private func saveConfig(_ config: TunnelConfig) throws {
         let data = try encoder.encode(config)
         try data.write(to: fileURL, options: [.atomic])
+    }
+
+    private func redactedConfigForExport() -> TunnelConfig {
+        var exported = config
+        for index in exported.servers.indices {
+            exported.servers[index].privateKeyPath = ""
+        }
+        return exported
     }
 }
