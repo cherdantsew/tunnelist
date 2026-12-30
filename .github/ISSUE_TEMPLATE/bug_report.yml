@@ -1,0 +1,29 @@
+name: Bug report
+description: Describe a problem you can reproduce. Можно по-русски.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report will be public. Use fictional names and hosts. Keep keys, configs, full logs, usernames and private URLs out of this form.
+        For a security concern, read [SECURITY.md](https://github.com/cherdantsew/tunnelist/blob/main/SECURITY.md) first.
+  - type: input
+    id: environment
+    attributes:
+      label: Tunnelist version, macOS version and chip
+      placeholder: "0.1.1 from Releases, macOS 15, M2"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce this?
+      description: Include the view you used and whether the local port was fixed or random.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened and what did you expect?
+      description: Include only the relevant error, with identifying details removed.
+    validations:
+      required: true

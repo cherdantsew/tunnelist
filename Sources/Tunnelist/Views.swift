@@ -303,7 +303,7 @@ struct TunnelRow: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(tunnel.name.isEmpty ? "Untitled tunnel" : tunnel.name)
                         .font(.headline)
-                    Text("\(tunnelManager.displayLocalEndpoint(for: tunnel)) -> \(tunnel.remoteHost):\(tunnel.remotePort)")
+                    Text(verbatim: "\(tunnelManager.displayLocalEndpoint(for: tunnel)) -> \(tunnel.remoteHost):\(tunnel.remotePort)")
                         .font(.subheadline.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -786,7 +786,7 @@ struct ServerEditor: View {
                 title: "SSH host / IP",
                 help: "Public IP or DNS name of the VPS you connect to over SSH."
             ) {
-                TextField("80.93.60.127", text: $server.sshHost)
+                TextField("ssh.example.com", text: $server.sshHost)
             }
 
             serverField(
@@ -800,7 +800,7 @@ struct ServerEditor: View {
                 title: "SSH port",
                 help: "SSH port on the VPS. Usually 22 unless you changed sshd_config."
             ) {
-                TextField("22", value: $server.sshPort, format: .number)
+                TextField("22", value: $server.sshPort, format: .number.grouping(.never))
             }
 
             serverField(
@@ -986,7 +986,7 @@ struct TunnelEditor: View {
                                 ? "Disabled in random mode. Tunnelist will choose a free port from \(PortAvailability.randomPortRange.lowerBound)-\(PortAvailability.randomPortRange.upperBound) when connecting."
                                 : "Port opened on your Mac, for example 3000."
                         ) {
-                            TextField("3000", value: $tunnel.localPort, format: .number)
+                            TextField("3000", value: $tunnel.localPort, format: .number.grouping(.never))
                                 .disabled(tunnel.useRandomLocalPort)
                                 .onChange(of: tunnel.localPort) { _, _ in
                                     validationError = nil
@@ -1020,7 +1020,7 @@ struct TunnelEditor: View {
                         TextField("127.0.0.1", text: $tunnel.remoteHost)
                     }
                     labeledField(title: "Remote port", help: "Service port on the VPS/internal target, for example 3000, 5601, 9200.") {
-                        TextField("3000", value: $tunnel.remotePort, format: .number)
+                        TextField("3000", value: $tunnel.remotePort, format: .number.grouping(.never))
                     }
                 }
             }

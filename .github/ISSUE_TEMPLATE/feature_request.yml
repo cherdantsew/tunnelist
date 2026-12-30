@@ -1,0 +1,17 @@
+name: Feature request
+description: Suggest a change to your tunnel workflow. Можно по-русски.
+body:
+  - type: textarea
+    id: workflow
+    attributes:
+      label: What are you trying to do?
+      description: Describe a task that is awkward today. Use fictional hostnames and omit private details.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: How would you like Tunnelist to handle it?
+      description: A short example from the main window or menu bar helps.
+    validations:
+      required: true
